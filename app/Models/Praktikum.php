@@ -3,8 +3,8 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Attributes\Fillable;
-use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Laravel\Sanctum\HasApiTokens;
 
@@ -45,5 +45,19 @@ class Praktikum extends Authenticatable
     {
         return $this->hasMany(PraktikumKurikulum::class);
     }
-}
 
+    public function ujian(): HasMany
+    {
+        return $this->hasMany(PraktikumUjian::class);
+    }
+
+    public function ujianTemplates(): HasMany
+    {
+        return $this->hasMany(PraktikumUjianTemplate::class);
+    }
+
+    public function eksporKampus(): HasOne
+    {
+        return $this->hasOne(PraktikumEksporKampus::class);
+    }
+}

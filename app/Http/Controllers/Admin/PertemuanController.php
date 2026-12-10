@@ -192,6 +192,10 @@ class PertemuanController extends Controller
             'parameter' => ['required', 'array', 'min:1'],
             'parameter.*.nama' => ['required', 'string', 'max:50', 'distinct'],
             'parameter.*.bobot' => ['required', 'integer', 'min:1', 'max:100'],
+            'parameter.*.kategoriResmi' => [
+                'nullable',
+                Rule::in(['case_based', 'project_based', 'tugas', 'kuis', 'ets', 'eas']),
+            ],
         ]);
 
         $totalBobot = collect($data['parameter'])->sum('bobot');
