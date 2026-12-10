@@ -177,7 +177,63 @@ class UjianPenilaianTest extends TestCase
             ->assertJsonPath('data.0.id', $template->json('id'));
     }
 
-    public function test_asisten_cannot_manage_exam_outside_their_plug(): void
+    public function test_asisten_can_manage_uts_uas_across_plugs_in_their_praktikum(): void
+    {
+        $praktikum = $this->makePraktikum();
+        $slug = $praktikum->praktikum_slug;
+
+        Sanctum::actingAs($this->makeDosen());
+        $budi = $this->makeMahasiswa(117250001, $slug, 'Plug A', '1');
+        $exam = $this->createExam($slug);
+
+        $asisten = $this->makeMahasiswa(
+            117250099,
+            $slug,
+            'Plug B',
+            '1',
+            isAsisten: true,
+            pengampuPlug: [$slug => ['Plug B']],
+        );
+
+        Sanctum::actingAs($asisten);
+
+        $this->getJson("/api/admin/praktikum/{$slug}/ujian")
+            ->assertOk()
+            ->assertJsonCount(1, 'data');
+
+        $this->getJson("/api/admin/praktikum/{$slug}/ujian/{$exam}")
+            ->assertOk();
+
+        $this->putJson($this->nilaiUri($slug, $exam), [
+            'perubahan' => [
+                ['cakupan' => 'individu', 'entitas' => (string) $budi->id, 'komponen' => 'nilai', 'nilai' => '90'],
+            ],
+        ])->assertOk();
+
+        $this->putJson("/api/admin/praktikum/{$slug}/ujian/{$exam}", [
+            'nama' => 'UAS Diubah Asisten',
+            'tipe' => 'uas',
+            'plug' => 'Plug A',
+            'tanggal' => '2026-12-11',
+            'status' => 'draft',
+            'komponen' => [$this->komponenAngka()],
+            'logika' => ['normalisasi' => '0-100', 'pembulatan' => 0, 'kkm' => 60],
+        ])->assertOk()->assertJsonPath('nama', 'UAS Diubah Asisten');
+
+        $this->putJson("/api/admin/praktikum/{$slug}/ujian/{$exam}", [
+            'nama' => 'UAS Selesai',
+            'tipe' => 'uas',
+            'plug' => 'Plug A',
+            'tanggal' => '2026-12-11',
+            'status' => 'selesai',
+            'komponen' => [$this->komponenAngka()],
+            'logika' => ['normalisasi' => '0-100', 'pembulatan' => 0, 'kkm' => 60],
+        ])->assertOk();
+
+        $this->deleteJson("/api/admin/praktikum/{$slug}/ujian/{$exam}")->assertForbidden();
+    }
+
+    public function test_asisten_cannot_create_exam_outside_their_plug(): void
     {
         $praktikum = $this->makePraktikum();
         $slug = $praktikum->praktikum_slug;
@@ -193,22 +249,111 @@ class UjianPenilaianTest extends TestCase
 
         Sanctum::actingAs($asisten);
 
-        $this->postJson("/api/admin/praktikum/{$slug}/ujian", [
+        $payload = [
             'nama' => 'UAS',
             'tipe' => 'uas',
             'plug' => 'Plug A',
             'status' => 'draft',
             'komponen' => [$this->komponenAngka()],
             'logika' => ['normalisasi' => '0-100', 'pembulatan' => 0, 'kkm' => 60],
-        ])->assertForbidden();
+        ];
+
+        $this->postJson("/api/admin/praktikum/{$slug}/ujian", $payload)->assertForbidden();
+
+        $payload['plug'] = null;
+        $this->postJson("/api/admin/praktikum/{$slug}/ujian", $payload)->assertForbidden();
+
+        $payload['plug'] = 'Plug B';
+        $this->postJson("/api/admin/praktikum/{$slug}/ujian", $payload)->assertCreated();
     }
 
-    private function createExam(string $slug, ?array $komponen = null): int
+    public function test_asisten_can_only_access_kuis_on_their_owned_plug(): void
     {
+        $praktikum = $this->makePraktikum();
+        $slug = $praktikum->praktikum_slug;
+
+        Sanctum::actingAs($this->makeDosen());
+        $kuisPlugA = $this->createExam($slug, tipe: 'kuis', plug: 'Plug A');
+        $kuisPlugB = $this->createExam($slug, tipe: 'kuis', plug: 'Plug B');
+        $kuisSemua = $this->createExam($slug, tipe: 'kuis', plug: null);
+        $budi = $this->makeMahasiswa(117250001, $slug, 'Plug B', '1');
+
+        $asisten = $this->makeMahasiswa(
+            117250099,
+            $slug,
+            'Plug B',
+            '1',
+            isAsisten: true,
+            pengampuPlug: [$slug => ['Plug B']],
+        );
+
+        Sanctum::actingAs($asisten);
+
+        $ids = collect($this->getJson("/api/admin/praktikum/{$slug}/ujian")->assertOk()->json('data'))
+            ->pluck('id')
+            ->all();
+
+        $this->assertSame([$kuisPlugB], $ids);
+
+        $this->getJson("/api/admin/praktikum/{$slug}/ujian/{$kuisPlugA}")->assertForbidden();
+        $this->getJson("/api/admin/praktikum/{$slug}/ujian/{$kuisSemua}")->assertForbidden();
+        $this->getJson("/api/admin/praktikum/{$slug}/ujian/{$kuisPlugB}")->assertOk();
+
+        $this->putJson($this->nilaiUri($slug, $kuisPlugA), ['perubahan' => []])->assertForbidden();
+        $this->putJson($this->nilaiUri($slug, $kuisPlugB), [
+            'perubahan' => [
+                ['cakupan' => 'individu', 'entitas' => (string) $budi->id, 'komponen' => 'nilai', 'nilai' => '75'],
+            ],
+        ])->assertOk();
+    }
+
+    public function test_asisten_cannot_access_exam_from_another_praktikum(): void
+    {
+        $praktikum = $this->makePraktikum();
+        $slug = $praktikum->praktikum_slug;
+
+        $lain = Praktikum::create([
+            'praktikum_label' => 'Praktikum Lain',
+            'semester' => 'Ganjil 2025/2026',
+            'is_active' => true,
+            'praktikum_slug' => 'gnss',
+        ]);
+        $lain->jadwal()->create([
+            'plug' => 'Plug A',
+            'hari' => 'Selasa',
+            'jam_mulai' => '08:00',
+            'jam_selesai' => '10:00',
+            'is_active' => true,
+        ]);
+
+        Sanctum::actingAs($this->makeDosen());
+        $examLain = $this->createExam($lain->praktikum_slug);
+
+        $asisten = $this->makeMahasiswa(
+            117250099,
+            $slug,
+            'Plug B',
+            '1',
+            isAsisten: true,
+            pengampuPlug: [$slug => ['Plug B']],
+        );
+
+        Sanctum::actingAs($asisten);
+
+        $this->getJson("/api/admin/praktikum/{$lain->praktikum_slug}/ujian")->assertForbidden();
+        $this->getJson("/api/admin/praktikum/{$lain->praktikum_slug}/ujian/{$examLain}")->assertForbidden();
+    }
+
+    private function createExam(
+        string $slug,
+        ?array $komponen = null,
+        string $tipe = 'uas',
+        ?string $plug = 'Plug A',
+    ): int {
         $response = $this->postJson("/api/admin/praktikum/{$slug}/ujian", [
             'nama' => 'Ujian Akhir',
-            'tipe' => 'uas',
-            'plug' => 'Plug A',
+            'tipe' => $tipe,
+            'plug' => $plug,
             'tanggal' => '2026-12-10',
             'status' => 'draft',
             'komponen' => $komponen ?? [$this->komponenAngka()],

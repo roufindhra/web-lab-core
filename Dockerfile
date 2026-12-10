@@ -14,13 +14,18 @@ FROM php:8.4-fpm-alpine
 
 WORKDIR /var/www/html
 
-# Install dependensi sistem & ekstensi PostgreSQL untuk Laravel
+# Install dependensi sistem & ekstensi PHP untuk Laravel dan PhpSpreadsheet
 RUN apk add --no-cache \
     postgresql-dev \
     libzip-dev \
     zip \
     unzip \
-    && docker-php-ext-install pdo pdo_pgsql zip bcmath
+    libpng-dev \
+    libjpeg-turbo-dev \
+    freetype-dev \
+    oniguruma-dev \
+    && docker-php-ext-configure gd --with-freetype --with-jpeg \
+    && docker-php-ext-install pdo pdo_pgsql zip bcmath gd mbstring
 
 # Copy vendor dari Stage 1
 COPY --from=vendor /app/vendor ./vendor

@@ -1,7 +1,7 @@
 # Lab SGG Core — Backend API Laboratorium
 
 **Proyek:** Lab SGG Core
-**Versi:** 2.0.0
+**Versi:** 2.1.0
 
 Backend Laravel untuk Laboratorium Survei Geodesi dan Geometri UPN "Veteran" Yogyakarta. Repo ini melayani API panel admin, portal mahasiswa, dan situs publik.
 
@@ -62,6 +62,8 @@ Pendukung: Laravel Pint, Laravel Boost (dev), dan Docker.
   - kolom Case-based, Project-based, Tugas, Kuis, ETS, EAS,
   - Nilai Akhir dan Huruf Mutu,
   - bobot kolom per praktikum,
+  - mode **komponen** (kategori resmi per parameter/komponen) atau **agenda** (card pertemuan/ujian dipetakan ke kolom),
+  - mapping card agenda disimpan per praktikum,
   - ambang huruf mutu global.
 - Pengaturan global huruf mutu.
 

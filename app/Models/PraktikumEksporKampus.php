@@ -9,6 +9,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 #[Fillable([
     'praktikum_id',
     'bobot',
+    'mode',
+    'mapping',
 ])]
 class PraktikumEksporKampus extends Model
 {
@@ -18,6 +20,7 @@ class PraktikumEksporKampus extends Model
     {
         return [
             'bobot' => 'array',
+            'mapping' => 'array',
         ];
     }
 
