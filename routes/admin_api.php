@@ -5,13 +5,17 @@ use App\Http\Controllers\Admin\AlatLogController;
 use App\Http\Controllers\Admin\AlatTokenController;
 use App\Http\Controllers\Admin\AuthController;
 use App\Http\Controllers\Admin\DashboardController;
+use App\Http\Controllers\Admin\EksporKampusController;
 use App\Http\Controllers\Admin\HargaSewaController;
 use App\Http\Controllers\Admin\KurikulumController;
 use App\Http\Controllers\Admin\MahasiswaController;
 use App\Http\Controllers\Admin\PeminjamanController;
+use App\Http\Controllers\Admin\PengaturanPenilaianController;
 use App\Http\Controllers\Admin\PertemuanController;
 use App\Http\Controllers\Admin\PraktikumController;
 use App\Http\Controllers\Admin\ProfileController;
+use App\Http\Controllers\Admin\UjianController;
+use App\Http\Controllers\Admin\UjianTemplateController;
 use Illuminate\Support\Facades\Route;
 
 Route::post('/login', [AuthController::class, 'login']);
@@ -60,6 +64,20 @@ Route::middleware(['auth:sanctum', 'role:dosen,asisten'])->group(function (): vo
         Route::get('/praktikum/{praktikum:praktikum_slug}/plugs/{plug}/nilai', [PertemuanController::class, 'nilaiPlug']);
         Route::put('/praktikum/{praktikum:praktikum_slug}/plugs/{plug}/pertemuan/{pertemuan}/nilai', [PertemuanController::class, 'saveNilai'])
             ->middleware('ampu-plug');
+        Route::get('/praktikum/{praktikum:praktikum_slug}/ujian', [UjianController::class, 'index']);
+        Route::post('/praktikum/{praktikum:praktikum_slug}/ujian', [UjianController::class, 'store']);
+        Route::get('/praktikum/{praktikum:praktikum_slug}/ujian/{ujian}', [UjianController::class, 'show']);
+        Route::get('/praktikum/{praktikum:praktikum_slug}/ujian/{ujian}/sheet', [UjianController::class, 'sheet']);
+        Route::get('/praktikum/{praktikum:praktikum_slug}/ujian/{ujian}/rekap', [UjianController::class, 'rekap']);
+        Route::put('/praktikum/{praktikum:praktikum_slug}/ujian/{ujian}', [UjianController::class, 'update']);
+        Route::delete('/praktikum/{praktikum:praktikum_slug}/ujian/{ujian}', [UjianController::class, 'destroy']);
+        Route::put('/praktikum/{praktikum:praktikum_slug}/ujian/{ujian}/nilai', [UjianController::class, 'simpanNilai']);
+        Route::get('/praktikum/{praktikum:praktikum_slug}/ujian-template', [UjianTemplateController::class, 'index']);
+        Route::post('/praktikum/{praktikum:praktikum_slug}/ujian-template', [UjianTemplateController::class, 'store']);
+        Route::delete('/praktikum/{praktikum:praktikum_slug}/ujian-template/{template}', [UjianTemplateController::class, 'destroy']);
+        Route::get('/praktikum/{praktikum:praktikum_slug}/ekspor-kampus/pengaturan', [EksporKampusController::class, 'pengaturan']);
+        Route::put('/praktikum/{praktikum:praktikum_slug}/ekspor-kampus/pengaturan', [EksporKampusController::class, 'simpanPengaturan']);
+        Route::get('/praktikum/{praktikum:praktikum_slug}/ekspor-kampus/download', [EksporKampusController::class, 'download']);
     });
 
     Route::middleware('role:dosen')->group(function (): void {
@@ -74,5 +92,7 @@ Route::middleware(['auth:sanctum', 'role:dosen,asisten'])->group(function (): vo
         Route::post('/alat-token', [AlatTokenController::class, 'store']);
         Route::post('/alat-token/{token}/revoke', [AlatTokenController::class, 'revoke']);
         Route::apiResource('harga-sewa', HargaSewaController::class);
+        Route::get('/pengaturan/penilaian', [PengaturanPenilaianController::class, 'show']);
+        Route::put('/pengaturan/penilaian', [PengaturanPenilaianController::class, 'update']);
     });
 });
