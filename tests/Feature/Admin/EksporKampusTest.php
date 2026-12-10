@@ -113,6 +113,221 @@ class EksporKampusTest extends TestCase
         $this->assertSame('BC', $sheet->getCell('K8')->getValue());
     }
 
+    public function test_agenda_mode_maps_meeting_and_exam_cards_to_categories(): void
+    {
+        Sanctum::actingAs($this->makeDosen());
+        $praktikum = $this->makePraktikum();
+        $slug = $praktikum->praktikum_slug;
+
+        $budi = $this->makeMahasiswa(117250001, $slug, 'Plug A', '1');
+        $ani = $this->makeMahasiswa(117250002, $slug, 'Plug A', '2');
+
+        $exam = $this->postJson("/api/admin/praktikum/{$slug}/ujian", [
+            'nama' => 'UAS - Kompre',
+            'tipe' => 'uas',
+            'plug' => 'Plug A',
+            'status' => 'draft',
+            'komponen' => [
+                $this->komponen('k1', 'ets', 'ETS', 'ets', 50),
+                $this->komponen('k2', 'eas', 'EAS', 'eas', 50),
+            ],
+            'logika' => ['normalisasi' => '0-100', 'pembulatan' => 0, 'kkm' => 60],
+        ])->assertCreated()->json('id');
+
+        $this->putJson("/api/admin/praktikum/{$slug}/ujian/{$exam}/nilai", [
+            'perubahan' => [
+                ['cakupan' => 'individu', 'entitas' => (string) $budi->id, 'komponen' => 'ets', 'nilai' => '80'],
+                ['cakupan' => 'individu', 'entitas' => (string) $budi->id, 'komponen' => 'eas', 'nilai' => '80'],
+                ['cakupan' => 'individu', 'entitas' => (string) $ani->id, 'komponen' => 'ets', 'nilai' => '60'],
+                ['cakupan' => 'individu', 'entitas' => (string) $ani->id, 'komponen' => 'eas', 'nilai' => '60'],
+            ],
+        ])->assertOk();
+
+        $materi = PraktikumKurikulum::create([
+            'praktikum_id' => $praktikum->id,
+            'materi_id' => 1,
+            'materi_nama' => 'Proyek',
+            'deskripsi' => '-',
+            'is_active' => true,
+        ]);
+
+        $pertemuan = PraktikumPertemuan::create([
+            'praktikum_id' => $praktikum->id,
+            'materi_id' => $materi->id,
+            'nomor' => 1,
+            'tanggal_mulai' => '2026-09-01',
+            'tanggal_selesai' => null,
+            'bobot' => 50,
+            'parameter' => [
+                ['nama' => 'Tugas', 'bobot' => 40, 'kategoriResmi' => 'tugas'],
+                ['nama' => 'Proyek', 'bobot' => 60, 'kategoriResmi' => 'project_based'],
+            ],
+        ]);
+
+        PraktikumNilai::create([
+            'pertemuan_id' => $pertemuan->id,
+            'mahasiswa_id' => $budi->id,
+            'nilai' => ['Tugas' => 70, 'Proyek' => 70],
+        ]);
+        PraktikumNilai::create([
+            'pertemuan_id' => $pertemuan->id,
+            'mahasiswa_id' => $ani->id,
+            'nilai' => ['Tugas' => 60, 'Proyek' => 60],
+        ]);
+
+        $this->putJson("/api/admin/praktikum/{$slug}/ekspor-kampus/pengaturan", [
+            'mode' => 'agenda',
+            'bobot' => [
+                'case_based' => 0,
+                'project_based' => 0,
+                'tugas' => 50,
+                'kuis' => 0,
+                'ets' => 0,
+                'eas' => 50,
+            ],
+            'mapping' => [
+                ['tipe' => 'pertemuan', 'id' => $pertemuan->id, 'kategori' => 'tugas', 'bobot' => 1, 'urutan' => 0],
+                ['tipe' => 'ujian', 'id' => $exam, 'kategori' => 'eas', 'bobot' => 1, 'urutan' => 1],
+            ],
+        ])
+            ->assertOk()
+            ->assertJsonPath('mode', 'agenda')
+            ->assertJsonCount(2, 'mapping');
+
+        $pengaturan = $this->getJson("/api/admin/praktikum/{$slug}/ekspor-kampus/pengaturan")
+            ->assertOk()
+            ->assertJsonPath('mode', 'agenda')
+            ->assertJsonCount(2, 'agenda')
+            ->assertJsonPath('agenda.0.key', 'pertemuan:'.$pertemuan->id)
+            ->assertJsonPath('agenda.1.key', 'ujian:'.$exam);
+
+        $this->assertNull($pengaturan->json('agenda.0.kategori_saran'));
+        $this->assertNull($pengaturan->json('agenda.1.kategori_saran'));
+
+        $response = $this->get("/api/admin/praktikum/{$slug}/ekspor-kampus/download");
+        $response->assertOk();
+
+        $path = tempnam(sys_get_temp_dir(), 'kampus-agenda-');
+        file_put_contents($path, $response->getContent());
+        $sheet = IOFactory::load($path)->getActiveSheet();
+        unlink($path);
+
+        $this->assertNull($sheet->getCell('D7')->getValue());
+        $this->assertNull($sheet->getCell('E7')->getValue());
+        $this->assertSame(70.0, (float) $sheet->getCell('F7')->getValue());
+        $this->assertNull($sheet->getCell('G7')->getValue());
+        $this->assertNull($sheet->getCell('H7')->getValue());
+        $this->assertSame(80.0, (float) $sheet->getCell('I7')->getValue());
+        $this->assertSame(75.0, (float) $sheet->getCell('J7')->getValue());
+        $this->assertSame('AB', $sheet->getCell('K7')->getValue());
+
+        $this->assertSame(60.0, (float) $sheet->getCell('F8')->getValue());
+        $this->assertSame(60.0, (float) $sheet->getCell('I8')->getValue());
+        $this->assertSame(60.0, (float) $sheet->getCell('J8')->getValue());
+        $this->assertSame('C', $sheet->getCell('K8')->getValue());
+    }
+
+    public function test_agenda_mode_requires_mapping_before_download(): void
+    {
+        Sanctum::actingAs($this->makeDosen());
+        $praktikum = $this->makePraktikum();
+        $slug = $praktikum->praktikum_slug;
+
+        $this->putJson("/api/admin/praktikum/{$slug}/ekspor-kampus/pengaturan", [
+            'mode' => 'agenda',
+            'bobot' => [
+                'case_based' => 10,
+                'project_based' => 20,
+                'tugas' => 20,
+                'kuis' => 10,
+                'ets' => 20,
+                'eas' => 20,
+            ],
+            'mapping' => [],
+        ])->assertOk()->assertJsonPath('mode', 'agenda');
+
+        $this->get("/api/admin/praktikum/{$slug}/ekspor-kampus/download")
+            ->assertStatus(422);
+    }
+
+    public function test_mapping_must_reference_cards_in_the_praktikum(): void
+    {
+        Sanctum::actingAs($this->makeDosen());
+        $praktikum = $this->makePraktikum();
+
+        $this->putJson("/api/admin/praktikum/{$praktikum->praktikum_slug}/ekspor-kampus/pengaturan", [
+            'mode' => 'agenda',
+            'bobot' => [
+                'case_based' => 10,
+                'project_based' => 20,
+                'tugas' => 20,
+                'kuis' => 10,
+                'ets' => 20,
+                'eas' => 20,
+            ],
+            'mapping' => [
+                ['tipe' => 'pertemuan', 'id' => 999999, 'kategori' => 'tugas', 'bobot' => 1, 'urutan' => 0],
+            ],
+        ])->assertUnprocessable();
+    }
+
+    public function test_switching_mode_preserves_agenda_mapping(): void
+    {
+        Sanctum::actingAs($this->makeDosen());
+        $praktikum = $this->makePraktikum();
+        $slug = $praktikum->praktikum_slug;
+
+        $materi = PraktikumKurikulum::create([
+            'praktikum_id' => $praktikum->id,
+            'materi_id' => 1,
+            'materi_nama' => 'Proyek',
+            'deskripsi' => '-',
+            'is_active' => true,
+        ]);
+
+        $pertemuan = PraktikumPertemuan::create([
+            'praktikum_id' => $praktikum->id,
+            'materi_id' => $materi->id,
+            'nomor' => 1,
+            'tanggal_mulai' => '2026-09-01',
+            'tanggal_selesai' => null,
+            'bobot' => 50,
+            'parameter' => [
+                ['nama' => 'Proyek', 'bobot' => 100, 'kategoriResmi' => 'project_based'],
+            ],
+        ]);
+
+        $bobot = [
+            'case_based' => 10,
+            'project_based' => 20,
+            'tugas' => 20,
+            'kuis' => 10,
+            'ets' => 20,
+            'eas' => 20,
+        ];
+
+        $mapping = [
+            ['tipe' => 'pertemuan', 'id' => $pertemuan->id, 'kategori' => 'project_based', 'bobot' => 1, 'urutan' => 0],
+        ];
+
+        $this->putJson("/api/admin/praktikum/{$slug}/ekspor-kampus/pengaturan", [
+            'mode' => 'agenda',
+            'bobot' => $bobot,
+            'mapping' => $mapping,
+        ])->assertOk()->assertJsonPath('mode', 'agenda');
+
+        $this->putJson("/api/admin/praktikum/{$slug}/ekspor-kampus/pengaturan", [
+            'mode' => 'komponen',
+            'bobot' => $bobot,
+            'mapping' => $mapping,
+        ])->assertOk()->assertJsonPath('mode', 'komponen');
+
+        $this->getJson("/api/admin/praktikum/{$slug}/ekspor-kampus/pengaturan")
+            ->assertOk()
+            ->assertJsonPath('mode', 'komponen')
+            ->assertJsonPath('mapping.0.kategori', 'project_based');
+    }
+
     public function test_total_bobot_must_be_100(): void
     {
         Sanctum::actingAs($this->makeDosen());

@@ -9,6 +9,7 @@ use App\Services\RekapKampusService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 class EksporKampusController extends Controller
@@ -21,7 +22,10 @@ class EksporKampusController extends Controller
     public function pengaturan(Praktikum $praktikum): JsonResponse
     {
         return response()->json([
+            'mode' => $this->rekap->modePraktikum($praktikum),
             'bobot' => $this->rekap->bobotPraktikum($praktikum),
+            'mapping' => $this->rekap->mappingPraktikum($praktikum),
+            'agenda' => $this->rekap->agendaPraktikum($praktikum),
             'huruf_mutu' => $this->rekap->hurufMutu(),
         ]);
     }
@@ -33,6 +37,7 @@ class EksporKampusController extends Controller
         }
 
         $data = $request->validate([
+            'mode' => ['sometimes', Rule::in([RekapKampusService::MODE_KOMPONEN, RekapKampusService::MODE_AGENDA])],
             'bobot' => ['required', 'array'],
             'bobot.case_based' => ['required', 'numeric', 'min:0', 'max:100'],
             'bobot.project_based' => ['required', 'numeric', 'min:0', 'max:100'],
@@ -40,6 +45,12 @@ class EksporKampusController extends Controller
             'bobot.kuis' => ['required', 'numeric', 'min:0', 'max:100'],
             'bobot.ets' => ['required', 'numeric', 'min:0', 'max:100'],
             'bobot.eas' => ['required', 'numeric', 'min:0', 'max:100'],
+            'mapping' => ['nullable', 'array'],
+            'mapping.*.tipe' => ['required', Rule::in(['pertemuan', 'ujian'])],
+            'mapping.*.id' => ['required', 'integer', 'min:1'],
+            'mapping.*.kategori' => ['required', Rule::in(RekapKampusService::KATEGORI)],
+            'mapping.*.bobot' => ['required', 'numeric', 'min:0', 'max:100'],
+            'mapping.*.urutan' => ['nullable', 'integer', 'min:0'],
         ]);
 
         $total = array_sum($data['bobot']);
@@ -50,18 +61,67 @@ class EksporKampusController extends Controller
             ]);
         }
 
-        return response()->json([
-            'bobot' => $this->rekap->simpanBobotPraktikum($praktikum, $data['bobot']),
-        ]);
+        $mapping = $data['mapping'] ?? [];
+        $this->validasiMapping($praktikum, $mapping);
+
+        return response()->json($this->rekap->simpanPengaturan(
+            $praktikum,
+            $data['mode'] ?? $this->rekap->modePraktikum($praktikum),
+            $data['bobot'],
+            $mapping,
+        ));
     }
 
     public function download(Praktikum $praktikum): Response
     {
+        if (
+            $this->rekap->modePraktikum($praktikum) === RekapKampusService::MODE_AGENDA
+            && $this->rekap->mappingPraktikum($praktikum) === []
+        ) {
+            throw ValidationException::withMessages([
+                'mapping' => 'Mapping agenda belum diatur. Petakan minimal satu card sebelum ekspor.',
+            ]);
+        }
+
         $hasil = $this->ekspor->buat($praktikum);
 
         return response($hasil['content'], 200, [
             'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
             'Content-Disposition' => 'attachment; filename="'.addslashes($hasil['filename']).'"',
         ]);
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $mapping
+     */
+    private function validasiMapping(Praktikum $praktikum, array $mapping): void
+    {
+        $pertemuanIds = $praktikum->pertemuan()->pluck('id')->all();
+        $ujianIds = $praktikum->ujian()->pluck('id')->all();
+        $terlihat = [];
+
+        foreach ($mapping as $index => $item) {
+            $id = (int) ($item['id'] ?? 0);
+            $tipe = (string) ($item['tipe'] ?? '');
+            $valid = $tipe === 'pertemuan'
+                ? in_array($id, $pertemuanIds, true)
+                : in_array($id, $ujianIds, true);
+
+            if (! $valid) {
+                throw ValidationException::withMessages([
+                    "mapping.{$index}.id" => 'Card tidak ditemukan pada praktikum ini.',
+                ]);
+            }
+
+            $key = $tipe.':'.$id;
+
+            if (isset($terlihat[$key])) {
+                throw ValidationException::withMessages([
+                    "mapping.{$index}.id" => 'Card tidak boleh dipetakan lebih dari sekali.',
+                ]);
+            }
+
+            $terlihat[$key] = true;
+        }
     }
 }

@@ -6,12 +6,17 @@ use App\Models\Pengaturan;
 use App\Models\Praktikum;
 use App\Models\PraktikumEksporKampus;
 use App\Models\PraktikumNilai;
+use App\Models\PraktikumPertemuan;
 use App\Models\PraktikumUjian;
 use Illuminate\Support\Collection;
 
 class RekapKampusService
 {
     public const KATEGORI = ['case_based', 'project_based', 'tugas', 'kuis', 'ets', 'eas'];
+
+    public const MODE_KOMPONEN = 'komponen';
+
+    public const MODE_AGENDA = 'agenda';
 
     public const BOBOT_DEFAULT = [
         'case_based' => 10,
@@ -32,6 +37,10 @@ class RekapKampusService
         ['min' => 0, 'huruf' => 'E'],
     ];
 
+    private const TIPE_BERBOBOT = ['angka', 'timer', 'rentang'];
+
+    private const TIPE_MAPPING = ['pertemuan', 'ujian'];
+
     public function __construct(private readonly UjianPenilaianService $penilaian) {}
 
     /**
@@ -43,6 +52,88 @@ class RekapKampusService
         $bobot = is_array($config?->bobot) ? $config->bobot : [];
 
         return $this->normalisasiBobot($bobot);
+    }
+
+    public function modePraktikum(Praktikum $praktikum): string
+    {
+        $config = $praktikum->eksporKampus()->first();
+
+        return $config?->mode === self::MODE_AGENDA
+            ? self::MODE_AGENDA
+            : self::MODE_KOMPONEN;
+    }
+
+    /**
+     * @return array<int, array{tipe: string, id: int, kategori: string, bobot: float, urutan: int}>
+     */
+    public function mappingPraktikum(Praktikum $praktikum): array
+    {
+        $config = $praktikum->eksporKampus()->first();
+
+        return $this->normalisasiMapping(
+            is_array($config?->mapping) ? $config->mapping : [],
+        );
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    public function agendaPraktikum(Praktikum $praktikum): array
+    {
+        $cards = [];
+
+        $pertemuanList = $praktikum->pertemuan()
+            ->with('materi:id,materi_nama')
+            ->orderBy('nomor')
+            ->get();
+
+        foreach ($pertemuanList as $pertemuan) {
+            /** @var PraktikumPertemuan $pertemuan */
+            $parameter = collect($pertemuan->parameter ?? []);
+            $kategori = $parameter
+                ->pluck('kategoriResmi')
+                ->filter(fn (mixed $item): bool => in_array($item, self::KATEGORI, true))
+                ->unique()
+                ->values();
+
+            $cards[] = [
+                'key' => 'pertemuan:'.$pertemuan->id,
+                'tipe' => 'pertemuan',
+                'id' => $pertemuan->id,
+                'kode' => 'M:'.$pertemuan->nomor,
+                'label' => $pertemuan->materi?->materi_nama ?? 'Pertemuan '.$pertemuan->nomor,
+                'bobot' => (float) $pertemuan->bobot,
+                'kategori_saran' => $kategori->count() === 1 ? $kategori->first() : null,
+                'jumlah_item' => $parameter->count(),
+                'plug' => null,
+            ];
+        }
+
+        $ujianList = $praktikum->ujian()->orderBy('created_at')->get();
+
+        foreach ($ujianList as $ujian) {
+            /** @var PraktikumUjian $ujian */
+            $komponen = $this->penilaian->normalisasiKomponen($ujian->komponen ?? []);
+            $kategori = collect($komponen)
+                ->pluck('kategoriResmi')
+                ->filter(fn (mixed $item): bool => in_array($item, self::KATEGORI, true))
+                ->unique()
+                ->values();
+
+            $cards[] = [
+                'key' => 'ujian:'.$ujian->id,
+                'tipe' => 'ujian',
+                'id' => $ujian->id,
+                'kode' => strtoupper($ujian->tipe),
+                'label' => $ujian->nama,
+                'bobot' => (float) collect($komponen)->sum('bobot'),
+                'kategori_saran' => $kategori->count() === 1 ? $kategori->first() : null,
+                'jumlah_item' => count($komponen),
+                'plug' => $ujian->plug,
+            ];
+        }
+
+        return $cards;
     }
 
     /**
@@ -61,19 +152,97 @@ class RekapKampusService
     }
 
     /**
+     * @param  array<int, array<string, mixed>>  $mapping
+     * @return array<int, array{tipe: string, id: int, kategori: string, bobot: float, urutan: int}>
+     */
+    public function normalisasiMapping(array $mapping): array
+    {
+        $terlihat = [];
+
+        return collect($mapping)
+            ->filter(fn (mixed $item): bool => is_array($item))
+            ->map(function (array $item): ?array {
+                $tipe = in_array($item['tipe'] ?? null, self::TIPE_MAPPING, true)
+                    ? (string) $item['tipe']
+                    : null;
+                $id = (int) ($item['id'] ?? 0);
+                $kategori = in_array($item['kategori'] ?? null, self::KATEGORI, true)
+                    ? (string) $item['kategori']
+                    : null;
+
+                if ($tipe === null || $id <= 0 || $kategori === null) {
+                    return null;
+                }
+
+                return [
+                    'tipe' => $tipe,
+                    'id' => $id,
+                    'kategori' => $kategori,
+                    'bobot' => max(0, min(100, (float) ($item['bobot'] ?? 1))),
+                    'urutan' => max(0, (int) ($item['urutan'] ?? 0)),
+                ];
+            })
+            ->filter()
+            ->filter(function (array $item) use (&$terlihat): bool {
+                $key = $item['tipe'].':'.$item['id'];
+
+                if (isset($terlihat[$key])) {
+                    return false;
+                }
+
+                $terlihat[$key] = true;
+
+                return true;
+            })
+            ->values()
+            ->all();
+    }
+
+    /**
+     * @param  array<string, mixed>  $bobot
+     * @param  array<int, array<string, mixed>>  $mapping
+     * @return array{mode: string, bobot: array<string, float>, mapping: array<int, array{tipe: string, id: int, kategori: string, bobot: float, urutan: int}>}
+     */
+    public function simpanPengaturan(
+        Praktikum $praktikum,
+        string $mode,
+        array $bobot,
+        array $mapping,
+    ): array {
+        $normalBobot = $this->normalisasiBobot($bobot);
+        $normalMapping = $this->normalisasiMapping($mapping);
+        $mode = $mode === self::MODE_AGENDA ? self::MODE_AGENDA : self::MODE_KOMPONEN;
+
+        PraktikumEksporKampus::updateOrCreate(
+            ['praktikum_id' => $praktikum->id],
+            [
+                'bobot' => $normalBobot,
+                'mode' => $mode,
+                'mapping' => $normalMapping,
+            ],
+        );
+
+        return [
+            'mode' => $mode,
+            'bobot' => $normalBobot,
+            'mapping' => $normalMapping,
+        ];
+    }
+
+    /**
      * @param  array<string, mixed>  $bobot
      * @return array<string, float>
      */
     public function simpanBobotPraktikum(Praktikum $praktikum, array $bobot): array
     {
-        $normal = $this->normalisasiBobot($bobot);
-
-        PraktikumEksporKampus::updateOrCreate(
-            ['praktikum_id' => $praktikum->id],
-            ['bobot' => $normal],
+        $hasil = $this->simpanPengaturan(
+            $praktikum,
+            $this->modePraktikum($praktikum),
+            $bobot,
+            $this->mappingPraktikum($praktikum),
         );
 
-        return $normal;
+        return $hasil['bobot'];
     }
 
     /**
@@ -135,9 +304,29 @@ class RekapKampusService
             $skor[$student['id']] = [];
         }
 
-        $this->kumpulkanSkorUjian($praktikum, $students, $skor);
-        $this->kumpulkanSkorPertemuan($praktikum, $students, $skor);
+        if ($this->modePraktikum($praktikum) === self::MODE_AGENDA) {
+            $this->kumpulkanSkorAgenda($praktikum, $students, $skor);
+        } else {
+            $this->kumpulkanSkorUjian($praktikum, $students, $skor);
+            $this->kumpulkanSkorPertemuan($praktikum, $students, $skor);
+        }
 
+        return $this->susunMahasiswa($students, $skor, $bobot, $hurufMutu);
+    }
+
+    /**
+     * @param  Collection<int, array{id: int, nama: string, nim: int, kelompok: string|null, plug: string}>  $students
+     * @param  array<int, array<string, array{total: float, bobot: float}>>  $skor
+     * @param  array<string, float>  $bobot
+     * @param  array<int, array{min: float, huruf: string}>  $hurufMutu
+     * @return array{mahasiswa: array<int, array<string, mixed>>, bobot: array<string, float>, huruf_mutu: array<int, array{min: float, huruf: string}>}
+     */
+    private function susunMahasiswa(
+        Collection $students,
+        array $skor,
+        array $bobot,
+        array $hurufMutu,
+    ): array {
         $mahasiswa = [];
 
         foreach ($students as $student) {
@@ -181,6 +370,184 @@ class RekapKampusService
             'bobot' => $bobot,
             'huruf_mutu' => $hurufMutu,
         ];
+    }
+
+    /**
+     * @param  Collection<int, array{id: int, nama: string, nim: int, kelompok: string|null, plug: string}>  $students
+     * @param  array<int, array<string, array{total: float, bobot: float}>>  $skor
+     */
+    private function kumpulkanSkorAgenda(Praktikum $praktikum, Collection $students, array &$skor): void
+    {
+        $mapping = $this->mappingPraktikum($praktikum);
+
+        if ($mapping === []) {
+            return;
+        }
+
+        $pertemuanList = $praktikum->pertemuan()->get()->keyBy('id');
+        $ujianList = $praktikum->ujian()->get()->keyBy('id');
+        $nilaiPertemuan = PraktikumNilai::query()
+            ->whereIn('pertemuan_id', $pertemuanList->keys())
+            ->get()
+            ->groupBy('mahasiswa_id');
+        $cacheUjian = [];
+
+        foreach ($mapping as $item) {
+            $bobotCard = (float) $item['bobot'];
+
+            if ($bobotCard <= 0) {
+                continue;
+            }
+
+            if ($item['tipe'] === 'pertemuan') {
+                $pertemuan = $pertemuanList->get($item['id']);
+
+                if (! $pertemuan instanceof PraktikumPertemuan) {
+                    continue;
+                }
+
+                foreach ($students as $student) {
+                    $nilai = $this->nilaiPertemuan(
+                        $pertemuan,
+                        $nilaiPertemuan->get($student['id']),
+                    );
+
+                    if ($nilai === null) {
+                        continue;
+                    }
+
+                    $this->tambahSkor($skor, $student['id'], $item['kategori'], $nilai, $bobotCard);
+                }
+
+                continue;
+            }
+
+            $ujian = $ujianList->get($item['id']);
+
+            if (! $ujian instanceof PraktikumUjian) {
+                continue;
+            }
+
+            if (! isset($cacheUjian[$ujian->id])) {
+                $cacheUjian[$ujian->id] = [
+                    'komponen' => $this->penilaian->normalisasiKomponen($ujian->komponen ?? []),
+                    'logika' => $this->penilaian->normalisasiLogika($ujian->logika ?? []),
+                    'nilai' => $this->penilaian->nilaiMahasiswa($praktikum, $ujian),
+                ];
+            }
+
+            $cache = $cacheUjian[$ujian->id];
+
+            foreach ($students as $student) {
+                $nilaiMentah = $cache['nilai'][$student['id']] ?? null;
+
+                if ($nilaiMentah === null) {
+                    continue;
+                }
+
+                $nilai = $this->nilaiUjian($cache['komponen'], $cache['logika'], $nilaiMentah);
+
+                if ($nilai === null) {
+                    continue;
+                }
+
+                $this->tambahSkor($skor, $student['id'], $item['kategori'], $nilai, $bobotCard);
+            }
+        }
+    }
+
+    /**
+     * @param  Collection<int, PraktikumNilai>|null  $nilaiRows
+     */
+    private function nilaiPertemuan(PraktikumPertemuan $pertemuan, ?Collection $nilaiRows): ?float
+    {
+        $row = $nilaiRows?->firstWhere('pertemuan_id', $pertemuan->id);
+        $nilai = is_array($row?->nilai) ? $row->nilai : [];
+        $parameter = collect($pertemuan->parameter ?? []);
+
+        $total = 0.0;
+        $bobot = 0.0;
+
+        foreach ($parameter as $item) {
+            if (! is_array($item) || ! is_numeric($item['bobot'] ?? null)) {
+                continue;
+            }
+
+            $bobotItem = (float) $item['bobot'];
+            $mentah = $nilai[$item['nama'] ?? ''] ?? null;
+
+            if ($bobotItem <= 0 || ! is_numeric($mentah)) {
+                continue;
+            }
+
+            $total += max(0.0, min(100.0, (float) $mentah)) * $bobotItem;
+            $bobot += $bobotItem;
+        }
+
+        if ($bobot > 0) {
+            return $total / $bobot;
+        }
+
+        $nilaiNumerik = collect($nilai)->filter(fn (mixed $item): bool => is_numeric($item));
+
+        return $nilaiNumerik->isEmpty()
+            ? null
+            : $nilaiNumerik->sum(fn (mixed $item): float => max(0.0, min(100.0, (float) $item))) / $nilaiNumerik->count();
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $komponen
+     * @param  array{normalisasi: string, pembulatan: int, kkm: float|null}  $logika
+     * @param  array<string, mixed>  $nilai
+     */
+    private function nilaiUjian(array $komponen, array $logika, array $nilai): ?float
+    {
+        $total = 0.0;
+        $bobot = 0.0;
+
+        foreach ($komponen as $item) {
+            if (! in_array($item['tipe'], self::TIPE_BERBOBOT, true) || $item['bobot'] <= 0) {
+                continue;
+            }
+
+            $mentah = $nilai[$item['key']] ?? null;
+
+            if ($mentah === null || $mentah === '') {
+                continue;
+            }
+
+            $skor = $this->penilaian->skorKomponen($item, $mentah);
+
+            if ($skor === null) {
+                continue;
+            }
+
+            $total += $skor * $item['bobot'];
+            $bobot += $item['bobot'];
+        }
+
+        if ($bobot <= 0) {
+            return null;
+        }
+
+        $faktor = 10 ** $logika['pembulatan'];
+
+        return round($total / $bobot * $faktor) / $faktor;
+    }
+
+    /**
+     * @param  array<int, array<string, array{total: float, bobot: float}>>  $skor
+     */
+    private function tambahSkor(
+        array &$skor,
+        int $mahasiswaId,
+        string $kategori,
+        float $nilai,
+        float $bobot,
+    ): void {
+        $skor[$mahasiswaId][$kategori] ??= ['total' => 0.0, 'bobot' => 0.0];
+        $skor[$mahasiswaId][$kategori]['total'] += $nilai * $bobot;
+        $skor[$mahasiswaId][$kategori]['bobot'] += $bobot;
     }
 
     /**

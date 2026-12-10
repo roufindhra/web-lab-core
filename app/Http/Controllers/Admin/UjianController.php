@@ -21,20 +21,22 @@ class UjianController extends Controller
 
     public function __construct(private readonly UjianPenilaianService $penilaian) {}
 
-    public function index(Praktikum $praktikum): JsonResponse
+    public function index(Request $request, Praktikum $praktikum): JsonResponse
     {
         $data = $praktikum->ujian()
             ->orderByDesc('created_at')
             ->get()
-            ->map(fn (PraktikumUjian $ujian): array => $this->penilaian->ujianData($ujian))
-            ->values();
+            ->filter(fn (PraktikumUjian $ujian): bool => $this->bolehAksesUjian($request, $praktikum, $ujian))
+            ->values()
+            ->map(fn (PraktikumUjian $ujian): array => $this->penilaian->ujianData($ujian));
 
         return response()->json(['data' => $data]);
     }
 
-    public function show(Praktikum $praktikum, PraktikumUjian $ujian): JsonResponse
+    public function show(Request $request, Praktikum $praktikum, PraktikumUjian $ujian): JsonResponse
     {
         $this->pastikanMilikPraktikum($praktikum, $ujian);
+        $this->pastikanBolehAkses($request, $praktikum, $ujian);
 
         return response()->json($this->penilaian->ujianData($ujian));
     }
@@ -42,7 +44,7 @@ class UjianController extends Controller
     public function store(Request $request, Praktikum $praktikum): JsonResponse
     {
         $data = $this->validateUjian($request, $praktikum);
-        $this->pastikanBolehKelola($request, $praktikum, $data['plug'] ?? null);
+        $this->pastikanBolehBuat($request, $praktikum, $data['plug'] ?? null);
 
         $ujian = $praktikum->ujian()->create([
             'nama' => $data['nama'],
@@ -60,14 +62,14 @@ class UjianController extends Controller
     public function update(Request $request, Praktikum $praktikum, PraktikumUjian $ujian): JsonResponse
     {
         $this->pastikanMilikPraktikum($praktikum, $ujian);
-        $this->pastikanBolehKelola($request, $praktikum, $ujian->plug);
+        $this->pastikanBolehAkses($request, $praktikum, $ujian);
 
         if ($ujian->status === 'selesai' && $request->user()->role !== 'dosen') {
             abort(403, 'Ujian yang sudah selesai hanya dapat dibuka kembali oleh dosen.');
         }
 
         $data = $this->validateUjian($request, $praktikum);
-        $this->pastikanBolehKelola($request, $praktikum, $data['plug'] ?? null);
+        $this->pastikanBolehTipePlug($request, $praktikum, $data['tipe'], $data['plug'] ?? null);
 
         $ujian->update([
             'nama' => $data['nama'],
@@ -85,7 +87,11 @@ class UjianController extends Controller
     public function destroy(Request $request, Praktikum $praktikum, PraktikumUjian $ujian): JsonResponse
     {
         $this->pastikanMilikPraktikum($praktikum, $ujian);
-        $this->pastikanBolehKelola($request, $praktikum, $ujian->plug);
+        $this->pastikanBolehAkses($request, $praktikum, $ujian);
+
+        if ($ujian->status === 'selesai' && $request->user()->role !== 'dosen') {
+            abort(403, 'Ujian yang sudah selesai hanya dapat dihapus oleh dosen.');
+        }
 
         $ujian->delete();
 
@@ -95,6 +101,7 @@ class UjianController extends Controller
     public function sheet(Request $request, Praktikum $praktikum, PraktikumUjian $ujian): JsonResponse
     {
         $this->pastikanMilikPraktikum($praktikum, $ujian);
+        $this->pastikanBolehAkses($request, $praktikum, $ujian);
 
         $params = $request->validate([
             'search' => ['nullable', 'string', 'max:255'],
@@ -112,7 +119,7 @@ class UjianController extends Controller
     public function simpanNilai(Request $request, Praktikum $praktikum, PraktikumUjian $ujian): JsonResponse
     {
         $this->pastikanMilikPraktikum($praktikum, $ujian);
-        $this->pastikanBolehKelola($request, $praktikum, $ujian->plug);
+        $this->pastikanBolehAkses($request, $praktikum, $ujian);
 
         if ($ujian->status === 'selesai') {
             throw ValidationException::withMessages([
@@ -143,6 +150,7 @@ class UjianController extends Controller
     public function rekap(Request $request, Praktikum $praktikum, PraktikumUjian $ujian): JsonResponse
     {
         $this->pastikanMilikPraktikum($praktikum, $ujian);
+        $this->pastikanBolehAkses($request, $praktikum, $ujian);
 
         $search = (string) $request->query('search', '');
 
@@ -170,7 +178,41 @@ class UjianController extends Controller
         abort_unless($ujian->praktikum_id === $praktikum->id, 404, 'Ujian tidak ditemukan pada praktikum ini.');
     }
 
-    private function pastikanBolehKelola(Request $request, Praktikum $praktikum, ?string $plug): void
+    private function bolehAksesUjian(Request $request, Praktikum $praktikum, PraktikumUjian $ujian): bool
+    {
+        $user = $request->user();
+
+        if ($user->role === 'dosen') {
+            return true;
+        }
+
+        $slug = $praktikum->praktikum_slug;
+
+        if (! in_array($slug, $user->pengampu_praktikum ?? [], true)) {
+            return false;
+        }
+
+        if (in_array($ujian->tipe, ['uts', 'uas'], true)) {
+            return true;
+        }
+
+        return is_string($ujian->plug)
+            && in_array($ujian->plug, $user->pengampu_plug[$slug] ?? [], true);
+    }
+
+    private function pastikanBolehAkses(Request $request, Praktikum $praktikum, PraktikumUjian $ujian): void
+    {
+        abort_unless(
+            $this->bolehAksesUjian($request, $praktikum, $ujian),
+            403,
+            'Anda tidak dapat mengakses ujian ini.',
+        );
+    }
+
+    /**
+     * Membuat ujian baru tetap terbatas pada plug ampuan asisten.
+     */
+    private function pastikanBolehBuat(Request $request, Praktikum $praktikum, ?string $plug): void
     {
         $user = $request->user();
 
@@ -179,10 +221,41 @@ class UjianController extends Controller
         }
 
         if ($plug === null) {
-            abort(403, 'Ujian semua plug hanya dapat dikelola dosen.');
+            abort(403, 'Ujian semua plug hanya dapat dibuat oleh dosen.');
         }
 
         $slug = $praktikum->praktikum_slug;
+
+        if (! in_array($plug, $user->pengampu_plug[$slug] ?? [], true)) {
+            abort(403, 'Anda hanya dapat membuat ujian pada plug yang Anda ampu.');
+        }
+    }
+
+    /**
+     * UTS/UAS boleh memakai plug mana pun di praktikum yang diampu.
+     * Kuis/lainnya wajib memakai plug yang diampu.
+     */
+    private function pastikanBolehTipePlug(Request $request, Praktikum $praktikum, string $tipe, ?string $plug): void
+    {
+        $user = $request->user();
+
+        if ($user->role === 'dosen') {
+            return;
+        }
+
+        $slug = $praktikum->praktikum_slug;
+
+        if (! in_array($slug, $user->pengampu_praktikum ?? [], true)) {
+            abort(403, 'Anda hanya dapat mengelola ujian pada praktikum yang Anda ampu.');
+        }
+
+        if (in_array($tipe, ['uts', 'uas'], true)) {
+            return;
+        }
+
+        if ($plug === null) {
+            abort(403, 'Ujian semua plug hanya dapat dikelola dosen.');
+        }
 
         if (! in_array($plug, $user->pengampu_plug[$slug] ?? [], true)) {
             abort(403, 'Anda hanya dapat mengelola ujian pada plug yang Anda ampu.');
