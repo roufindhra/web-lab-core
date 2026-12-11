@@ -287,7 +287,6 @@ class UjianController extends Controller
             'komponen.*.cakupan' => ['required', Rule::in(self::CAKUPAN)],
             'komponen.*.bobot' => ['nullable', 'numeric', 'min:0', 'max:100'],
             'komponen.*.opsi' => ['nullable', 'array'],
-            'komponen.*.opsi.*' => ['string', 'max:255'],
             'komponen.*.aturanWaktu' => ['nullable', 'array'],
             'komponen.*.aturanWaktu.*.detik' => ['required', 'numeric', 'min:0'],
             'komponen.*.aturanWaktu.*.nilai' => ['required', 'numeric', 'min:0', 'max:100'],
@@ -323,10 +322,47 @@ class UjianController extends Controller
                 ]);
             }
 
-            if ($komponen['tipe'] === 'pilihan' && ($komponen['opsi'] ?? []) === []) {
+            if ($komponen['tipe'] !== 'pilihan') {
+                continue;
+            }
+
+            $opsi = $komponen['opsi'] ?? [];
+
+            if ($opsi === []) {
                 throw ValidationException::withMessages([
                     "komponen.{$index}.opsi" => 'Komponen pilihan wajib memiliki minimal satu opsi.',
                 ]);
+            }
+
+            $labelTerpakai = [];
+
+            foreach ($opsi as $opsiIndex => $item) {
+                $label = is_array($item)
+                    ? trim((string) ($item['label'] ?? ''))
+                    : trim((string) $item);
+
+                if ($label === '') {
+                    throw ValidationException::withMessages([
+                        "komponen.{$index}.opsi.{$opsiIndex}" => 'Label opsi wajib diisi.',
+                    ]);
+                }
+
+                if (isset($labelTerpakai[$label])) {
+                    throw ValidationException::withMessages([
+                        "komponen.{$index}.opsi.{$opsiIndex}" => "Label opsi '{$label}' tidak boleh sama.",
+                    ]);
+                }
+                $labelTerpakai[$label] = true;
+
+                if (is_array($item)) {
+                    $nilai = $item['nilai'] ?? null;
+
+                    if (! is_numeric($nilai) || $nilai < 0 || $nilai > 100) {
+                        throw ValidationException::withMessages([
+                            "komponen.{$index}.opsi.{$opsiIndex}.nilai" => "Nilai opsi '{$label}' harus 0-100.",
+                        ]);
+                    }
+                }
             }
         }
 

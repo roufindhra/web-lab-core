@@ -20,7 +20,7 @@ class UjianPenilaianService
         'plug' => 'Plug',
     ];
 
-    private const TIPE_BERBOBOT = ['angka', 'timer', 'rentang'];
+    public const TIPE_BERBOBOT = ['angka', 'timer', 'rentang', 'checkbox', 'pilihan'];
 
     public const KATEGORI_RESMI = ['case_based', 'project_based', 'tugas', 'kuis', 'ets', 'eas'];
 
@@ -281,8 +281,8 @@ class UjianPenilaianService
                 'bobot' => $berbobot ? (float) ($item['bobot'] ?? 0) : 0,
                 'min' => in_array($tipe, ['angka', 'rentang'], true) ? 0 : null,
                 'max' => in_array($tipe, ['angka', 'rentang'], true) ? 100 : null,
-                'opsi' => $tipe === 'pilihan' && is_array($item['opsi'] ?? null)
-                    ? array_values(array_map('strval', $item['opsi']))
+                'opsi' => $tipe === 'pilihan'
+                    ? $this->normalisasiOpsi($item['opsi'] ?? [])
                     : [],
                 'aturanWaktu' => $tipe === 'timer' ? $aturanWaktu : [],
                 'labelMin' => $tipe === 'rentang' ? (string) ($item['labelMin'] ?? '') : '',
@@ -292,6 +292,48 @@ class UjianPenilaianService
                     : null,
                 'wajib' => (bool) ($item['wajib'] ?? true),
                 'deskripsi' => (string) ($item['deskripsi'] ?? ''),
+            ];
+        }
+
+        return $hasil;
+    }
+
+    /**
+     * Opsi pilihan lama hanya berupa label (string); beri nilai 0 agar admin
+     * dapat mengaturnya tanpa mengubah skor secara diam-diam.
+     *
+     * @return array<int, array{label: string, nilai: float}>
+     */
+    private function normalisasiOpsi(mixed $opsi): array
+    {
+        if (! is_array($opsi)) {
+            return [];
+        }
+
+        $hasil = [];
+        $labelTerpakai = [];
+
+        foreach ($opsi as $item) {
+            if (is_string($item)) {
+                $label = trim($item);
+                $nilai = 0.0;
+            } elseif (is_array($item)) {
+                $label = trim((string) ($item['label'] ?? ''));
+                $nilai = is_numeric($item['nilai'] ?? null)
+                    ? (float) $item['nilai']
+                    : 0.0;
+            } else {
+                continue;
+            }
+
+            if ($label === '' || isset($labelTerpakai[$label])) {
+                continue;
+            }
+
+            $labelTerpakai[$label] = true;
+            $hasil[] = [
+                'label' => $label,
+                'nilai' => max(0.0, min(100.0, $nilai)),
             ];
         }
 
@@ -412,6 +454,12 @@ class UjianPenilaianService
             'rentang' => ($rentang = $this->parseRentang((string) $value)) !== null
                 ? ($rentang['min'] + $rentang['max']) / 2
                 : null,
+            'checkbox' => is_bool($value)
+                ? ($value ? 100.0 : 0.0)
+                : null,
+            'pilihan' => ($opsi = collect($komponen['opsi'] ?? [])->firstWhere('label', (string) $value)) !== null
+                ? max(0.0, min(100.0, (float) $opsi['nilai']))
+                : null,
             default => null,
         };
     }
@@ -510,7 +558,8 @@ class UjianPenilaianService
             'angka' => is_numeric($value) && (float) $value >= 0 && (float) $value <= 100,
             'timer' => is_numeric($value) && (float) $value >= 0,
             'rentang' => $this->parseRentang((string) $value) !== null,
-            'pilihan' => in_array((string) $value, $komponen['opsi'], true),
+            'pilihan' => collect($komponen['opsi'] ?? [])
+                ->contains(fn (array $opsi): bool => $opsi['label'] === (string) $value),
             'checkbox' => is_bool($value),
             'teks' => is_string($value),
             default => false,
@@ -834,7 +883,8 @@ class UjianPenilaianService
             'rentang' => ($rentang = $this->parseRentang((string) $value)) !== null
                 ? ($rentang['min'] + $rentang['max']) / 2
                 : null,
-            'pilihan' => ($index = array_search((string) $value, $komponen['opsi'], true)) !== false
+            'pilihan' => ($index = collect($komponen['opsi'] ?? [])
+                ->search(fn (array $opsi): bool => $opsi['label'] === (string) $value)) !== false
                 ? $index
                 : (string) $value,
             default => (string) $value,
