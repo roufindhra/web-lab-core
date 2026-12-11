@@ -5,6 +5,7 @@ use App\Http\Controllers\Admin\AlatLogController;
 use App\Http\Controllers\Admin\AlatTokenController;
 use App\Http\Controllers\Admin\AuthController;
 use App\Http\Controllers\Admin\DashboardController;
+use App\Http\Controllers\Admin\DosenController;
 use App\Http\Controllers\Admin\EksporKampusController;
 use App\Http\Controllers\Admin\HargaSewaController;
 use App\Http\Controllers\Admin\KurikulumController;
@@ -81,6 +82,11 @@ Route::middleware(['auth:sanctum', 'role:dosen,asisten'])->group(function (): vo
     });
 
     Route::middleware('role:dosen')->group(function (): void {
+        Route::get('/dosen', [DosenController::class, 'index']);
+        Route::post('/dosen', [DosenController::class, 'store']);
+        Route::put('/dosen/{dosen}', [DosenController::class, 'update']);
+        Route::delete('/dosen/{dosen}', [DosenController::class, 'destroy']);
+        Route::post('/dosen/{dosen}/reset-password', [DosenController::class, 'resetPassword']);
         Route::put('/mahasiswa/{mahasiswa}/asisten', [MahasiswaController::class, 'updateAsisten']);
         Route::put('/mahasiswa/{mahasiswa}/status', [MahasiswaController::class, 'updateStatus']);
         Route::post('/mahasiswa/{mahasiswa}/reset-password', [MahasiswaController::class, 'resetPassword']);
