@@ -344,11 +344,167 @@ class UjianPenilaianTest extends TestCase
         $this->getJson("/api/admin/praktikum/{$lain->praktikum_slug}/ujian/{$examLain}")->assertForbidden();
     }
 
+    public function test_checkbox_pilihan_dihitung_dan_teks_diabaikan(): void
+    {
+        Sanctum::actingAs($this->makeDosen());
+        $praktikum = $this->makePraktikum();
+        $slug = $praktikum->praktikum_slug;
+        $budi = $this->makeMahasiswa(117250001, $slug, 'Plug A', '1');
+
+        $exam = $this->createExam($slug, [
+            [
+                'id' => 'k1',
+                'key' => 'hadir',
+                'label' => 'Kehadiran',
+                'tipe' => 'checkbox',
+                'cakupan' => 'individu',
+                'bobot' => 30,
+            ],
+            [
+                'id' => 'k2',
+                'key' => 'jawab',
+                'label' => 'Jawaban',
+                'tipe' => 'pilihan',
+                'cakupan' => 'individu',
+                'bobot' => 70,
+                'opsi' => [
+                    ['label' => 'Benar', 'nilai' => 100],
+                    ['label' => 'Salah', 'nilai' => 25],
+                ],
+            ],
+            [
+                'id' => 'k3',
+                'key' => 'catatan',
+                'label' => 'Catatan',
+                'tipe' => 'teks',
+                'cakupan' => 'individu',
+                'bobot' => 0,
+                'wajib' => false,
+            ],
+        ], pembulatan: 1);
+
+        $this->putJson($this->nilaiUri($slug, $exam), [
+            'perubahan' => [
+                ['cakupan' => 'individu', 'entitas' => (string) $budi->id, 'komponen' => 'hadir', 'nilai' => true],
+                ['cakupan' => 'individu', 'entitas' => (string) $budi->id, 'komponen' => 'jawab', 'nilai' => 'Salah'],
+                ['cakupan' => 'individu', 'entitas' => (string) $budi->id, 'komponen' => 'catatan', 'nilai' => 'Perlu latihan'],
+            ],
+        ])->assertOk();
+
+        $row = $this->baris($this->getJson($this->sheetUri($slug, $exam))->json('sections'), (string) $budi->id);
+
+        // (100 * 30% + 25 * 70%) = 47.5; catatan tidak dihitung.
+        $this->assertSame(47.5, (float) $row['subtotal']);
+        $this->assertSame('gagal', $row['status']);
+        $this->assertTrue($row['lengkap']);
+
+        // Centang kosong bernilai 0 dan tetap masuk perhitungan.
+        $this->putJson($this->nilaiUri($slug, $exam), [
+            'perubahan' => [
+                ['cakupan' => 'individu', 'entitas' => (string) $budi->id, 'komponen' => 'hadir', 'nilai' => false],
+                ['cakupan' => 'individu', 'entitas' => (string) $budi->id, 'komponen' => 'jawab', 'nilai' => 'Benar'],
+            ],
+        ])->assertOk();
+
+        $row = $this->baris($this->getJson($this->sheetUri($slug, $exam))->json('sections'), (string) $budi->id);
+
+        $this->assertSame(70.0, (float) $row['subtotal']);
+        $this->assertSame('lulus', $row['status']);
+    }
+
+    public function test_opsi_pilihan_lama_dinormalisasi_dengan_nilai_nol(): void
+    {
+        Sanctum::actingAs($this->makeDosen());
+        $praktikum = $this->makePraktikum();
+        $slug = $praktikum->praktikum_slug;
+        $budi = $this->makeMahasiswa(117250001, $slug, 'Plug A', '1');
+
+        $exam = $this->createExam($slug, [
+            [
+                'id' => 'k1',
+                'key' => 'pilihan',
+                'label' => 'Pilihan',
+                'tipe' => 'pilihan',
+                'cakupan' => 'individu',
+                'bobot' => 100,
+                'opsi' => ['Baik', 'Kurang'],
+            ],
+        ]);
+
+        $response = $this->getJson("/api/admin/praktikum/{$slug}/ujian/{$exam}")->assertOk();
+
+        $this->assertSame('Baik', $response->json('komponen.0.opsi.0.label'));
+        $this->assertSame(0.0, (float) $response->json('komponen.0.opsi.0.nilai'));
+
+        $this->putJson($this->nilaiUri($slug, $exam), [
+            'perubahan' => [
+                ['cakupan' => 'individu', 'entitas' => (string) $budi->id, 'komponen' => 'pilihan', 'nilai' => 'Baik'],
+            ],
+        ])->assertOk();
+
+        $row = $this->baris($this->getJson($this->sheetUri($slug, $exam))->json('sections'), (string) $budi->id);
+
+        $this->assertSame(0.0, (float) $row['subtotal']);
+        $this->assertSame('gagal', $row['status']);
+    }
+
+    public function test_opsi_pilihan_divalidasi_label_dan_nilainya(): void
+    {
+        Sanctum::actingAs($this->makeDosen());
+        $praktikum = $this->makePraktikum();
+        $slug = $praktikum->praktikum_slug;
+
+        $komponen = [
+            'id' => 'k1',
+            'key' => 'pilihan',
+            'label' => 'Pilihan',
+            'tipe' => 'pilihan',
+            'cakupan' => 'individu',
+            'bobot' => 100,
+            'opsi' => [['label' => 'Baik', 'nilai' => 150]],
+        ];
+
+        $this->postJson("/api/admin/praktikum/{$slug}/ujian", [
+            'nama' => 'Ujian Opsi',
+            'tipe' => 'uas',
+            'plug' => 'Plug A',
+            'status' => 'draft',
+            'komponen' => [$komponen],
+            'logika' => ['normalisasi' => '0-100', 'pembulatan' => 0, 'kkm' => 60],
+        ])->assertStatus(422)->assertJsonValidationErrors('komponen.0.opsi.0.nilai');
+
+        $komponen['opsi'] = [
+            ['label' => 'Baik', 'nilai' => 100],
+            ['label' => 'Baik', 'nilai' => 50],
+        ];
+
+        $this->postJson("/api/admin/praktikum/{$slug}/ujian", [
+            'nama' => 'Ujian Opsi',
+            'tipe' => 'uas',
+            'plug' => 'Plug A',
+            'status' => 'draft',
+            'komponen' => [$komponen],
+            'logika' => ['normalisasi' => '0-100', 'pembulatan' => 0, 'kkm' => 60],
+        ])->assertStatus(422)->assertJsonValidationErrors('komponen.0.opsi.1');
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $sections
+     * @return array<string, mixed>
+     */
+    private function baris(array $sections, string $key): array
+    {
+        $section = $this->section($sections, 'individu');
+
+        return collect($section['baris'])->firstWhere('key', $key);
+    }
+
     private function createExam(
         string $slug,
         ?array $komponen = null,
         string $tipe = 'uas',
         ?string $plug = 'Plug A',
+        int $pembulatan = 0,
     ): int {
         $response = $this->postJson("/api/admin/praktikum/{$slug}/ujian", [
             'nama' => 'Ujian Akhir',
@@ -357,7 +513,7 @@ class UjianPenilaianTest extends TestCase
             'tanggal' => '2026-12-10',
             'status' => 'draft',
             'komponen' => $komponen ?? [$this->komponenAngka()],
-            'logika' => ['normalisasi' => '0-100', 'pembulatan' => 0, 'kkm' => 60],
+            'logika' => ['normalisasi' => '0-100', 'pembulatan' => $pembulatan, 'kkm' => 60],
         ])->assertCreated();
 
         return (int) $response->json('id');

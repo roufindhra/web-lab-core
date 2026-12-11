@@ -238,6 +238,64 @@ class NilaiTest extends TestCase
         $this->assertSame('70', $komponen['plug']['nilai_tampilan']);
     }
 
+    public function test_exam_score_includes_checkbox_and_pilihan_but_not_teks(): void
+    {
+        $praktikum = $this->makePraktikum();
+        $mahasiswa = $this->makeMahasiswa(117250001, 'Plug A', '1');
+
+        $ujian = $this->makeUjian($praktikum, [
+            [
+                'id' => 'hadir',
+                'key' => 'hadir',
+                'label' => 'Kehadiran',
+                'tipe' => 'checkbox',
+                'cakupan' => 'individu',
+                'bobot' => 30,
+            ],
+            [
+                'id' => 'jawab',
+                'key' => 'jawab',
+                'label' => 'Jawaban',
+                'tipe' => 'pilihan',
+                'cakupan' => 'individu',
+                'bobot' => 70,
+                'opsi' => [
+                    ['label' => 'Benar', 'nilai' => 100],
+                    ['label' => 'Salah', 'nilai' => 25],
+                ],
+            ],
+            [
+                'id' => 'catatan',
+                'key' => 'catatan',
+                'label' => 'Catatan',
+                'tipe' => 'teks',
+                'cakupan' => 'individu',
+                'bobot' => 0,
+                'wajib' => false,
+            ],
+        ], 'selesai', 'Plug A', '2026-12-01', 'UAS');
+
+        PraktikumUjianNilai::create([
+            'ujian_id' => $ujian->id,
+            'entitas_key' => 'individu:'.$mahasiswa->id,
+            'nilai' => ['hadir' => true, 'jawab' => 'Salah', 'catatan' => 'Perlu latihan'],
+        ]);
+
+        Sanctum::actingAs($mahasiswa);
+
+        $data = $this->getJson('/api/client/nilai/sig')->assertOk()->json('data');
+        $hasil = $data['ujian'][0];
+
+        // (100 * 30% + 25 * 70%) = 47.5, dibulatkan 0 desimal menjadi 48.
+        $this->assertSame(48.0, (float) $hasil['nilai']);
+        $this->assertSame('gagal', $hasil['status_kelulusan']);
+
+        $komponen = collect($hasil['komponen'])->keyBy('key');
+
+        $this->assertSame('Ya', $komponen['hadir']['nilai_tampilan']);
+        $this->assertSame('Salah', $komponen['jawab']['nilai_tampilan']);
+    }
+
     public function test_client_cannot_view_praktikum_they_are_not_enrolled_in(): void
     {
         $this->makePraktikum();

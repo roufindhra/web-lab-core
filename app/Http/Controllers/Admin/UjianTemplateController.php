@@ -9,6 +9,7 @@ use App\Services\UjianPenilaianService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class UjianTemplateController extends Controller
 {
@@ -72,7 +73,7 @@ class UjianTemplateController extends Controller
      */
     private function validateTemplate(Request $request): array
     {
-        return $request->validate([
+        $data = $request->validate([
             'nama' => ['required', 'string', 'max:255'],
             'scope' => ['required', Rule::in(['global', 'praktikum'])],
             'komponen' => ['required', 'array'],
@@ -97,6 +98,53 @@ class UjianTemplateController extends Controller
             'logika.pembulatan' => ['required', 'integer', 'min:0', 'max:3'],
             'logika.kkm' => ['nullable', 'numeric', 'min:0', 'max:100'],
         ]);
+
+        foreach ($data['komponen'] as $index => $komponen) {
+            if (($komponen['tipe'] ?? null) !== 'pilihan') {
+                continue;
+            }
+
+            $opsi = $komponen['opsi'] ?? [];
+
+            if ($opsi === []) {
+                throw ValidationException::withMessages([
+                    "komponen.{$index}.opsi" => 'Komponen pilihan wajib memiliki minimal satu opsi.',
+                ]);
+            }
+
+            $labelTerpakai = [];
+
+            foreach ($opsi as $opsiIndex => $item) {
+                $label = is_array($item)
+                    ? trim((string) ($item['label'] ?? ''))
+                    : trim((string) $item);
+
+                if ($label === '') {
+                    throw ValidationException::withMessages([
+                        "komponen.{$index}.opsi.{$opsiIndex}" => 'Label opsi wajib diisi.',
+                    ]);
+                }
+
+                if (isset($labelTerpakai[$label])) {
+                    throw ValidationException::withMessages([
+                        "komponen.{$index}.opsi.{$opsiIndex}" => "Label opsi '{$label}' tidak boleh sama.",
+                    ]);
+                }
+                $labelTerpakai[$label] = true;
+
+                if (is_array($item)) {
+                    $nilai = $item['nilai'] ?? null;
+
+                    if (! is_numeric($nilai) || $nilai < 0 || $nilai > 100) {
+                        throw ValidationException::withMessages([
+                            "komponen.{$index}.opsi.{$opsiIndex}.nilai" => "Nilai opsi '{$label}' harus 0-100.",
+                        ]);
+                    }
+                }
+            }
+        }
+
+        return $data;
     }
 
     /**

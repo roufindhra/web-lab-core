@@ -37,8 +37,6 @@ class RekapKampusService
         ['min' => 0, 'huruf' => 'E'],
     ];
 
-    private const TIPE_BERBOBOT = ['angka', 'timer', 'rentang'];
-
     private const TIPE_MAPPING = ['pertemuan', 'ujian'];
 
     public function __construct(private readonly UjianPenilaianService $penilaian) {}
@@ -506,7 +504,7 @@ class RekapKampusService
         $bobot = 0.0;
 
         foreach ($komponen as $item) {
-            if (! in_array($item['tipe'], self::TIPE_BERBOBOT, true) || $item['bobot'] <= 0) {
+            if (! in_array($item['tipe'], UjianPenilaianService::TIPE_BERBOBOT, true) || $item['bobot'] <= 0) {
                 continue;
             }
 

@@ -12,8 +12,6 @@ use Illuminate\Support\Collection;
 
 class NilaiMahasiswaService
 {
-    private const TIPE_BERBOBOT = ['angka', 'timer', 'rentang'];
-
     public function __construct(private readonly UjianPenilaianService $penilaian) {}
 
     /**
@@ -289,7 +287,7 @@ class NilaiMahasiswaService
         $jumlahBobot = 0.0;
 
         foreach ($komponen as $item) {
-            if (! in_array($item['tipe'], self::TIPE_BERBOBOT, true) || $item['bobot'] <= 0) {
+            if (! in_array($item['tipe'], UjianPenilaianService::TIPE_BERBOBOT, true) || $item['bobot'] <= 0) {
                 continue;
             }
 
