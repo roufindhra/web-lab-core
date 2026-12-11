@@ -1,7 +1,7 @@
 # Lab SGG Core — Backend API Laboratorium
 
 **Proyek:** Lab SGG Core
-**Versi:** 2.1.0
+**Versi:** 2.2.0
 
 Backend Laravel untuk Laboratorium Survei Geodesi dan Geometri UPN "Veteran" Yogyakarta. Repo ini melayani API panel admin, portal mahasiswa, dan situs publik.
 
