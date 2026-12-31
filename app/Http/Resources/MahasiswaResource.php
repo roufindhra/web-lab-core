@@ -25,6 +25,7 @@ class MahasiswaResource extends JsonResource
             'is_active_user' => $this->is_active_user,
             'pengampu_praktikum' => $this->pengampu_praktikum,
             'pengampu_plug' => $this->pengampu_plug,
+            'pengampu_kemah_kerja' => $this->pengampu_kemah_kerja ?? [],
             'alat_permissions' => $alatToken?->permissions ?? [],
             'alat_token_expires_at' => $alatToken?->expires_at?->toISOString(),
             'role' => $this->role,

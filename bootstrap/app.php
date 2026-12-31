@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\EnsureAmpuKemahKerja;
 use App\Http\Middleware\EnsureAmpuPlug;
 use App\Http\Middleware\EnsureAmpuPraktikum;
 use App\Http\Middleware\EnsureRole;
@@ -25,6 +26,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'role' => EnsureRole::class,
             'ampu' => EnsureAmpuPraktikum::class,
             'ampu-plug' => EnsureAmpuPlug::class,
+            'ampu-kemah-kerja' => EnsureAmpuKemahKerja::class,
         ]);
 
         $middleware->redirectGuestsTo(fn (): ?string => null);

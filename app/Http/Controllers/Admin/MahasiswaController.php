@@ -118,6 +118,8 @@ class MahasiswaController extends Controller
             'pengampu_plug' => ['present', 'array'],
             'pengampu_plug.*' => ['present', 'array'],
             'pengampu_plug.*.*' => ['string', 'max:50'],
+            'pengampu_kemah_kerja' => ['sometimes', 'array'],
+            'pengampu_kemah_kerja.*' => ['string', Rule::exists('kemah_kerja', 'slug')],
         ]);
 
         $slugs = array_values($data['pengampu_praktikum']);
@@ -150,6 +152,9 @@ class MahasiswaController extends Controller
             'is_active_asisten' => $data['is_active_asisten'],
             'pengampu_praktikum' => $slugs,
             'pengampu_plug' => $plugs,
+            'pengampu_kemah_kerja' => array_values(
+                $data['pengampu_kemah_kerja'] ?? $mahasiswa->pengampu_kemah_kerja ?? [],
+            ),
         ]);
 
         return response()->json(new MahasiswaResource($mahasiswa->fresh()));

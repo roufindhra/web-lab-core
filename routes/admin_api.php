@@ -8,6 +8,13 @@ use App\Http\Controllers\Admin\DashboardController;
 use App\Http\Controllers\Admin\DosenController;
 use App\Http\Controllers\Admin\EksporKampusController;
 use App\Http\Controllers\Admin\HargaSewaController;
+use App\Http\Controllers\Admin\KemahKerjaAlokasiController;
+use App\Http\Controllers\Admin\KemahKerjaAturanController;
+use App\Http\Controllers\Admin\KemahKerjaController;
+use App\Http\Controllers\Admin\KemahKerjaKejadianController;
+use App\Http\Controllers\Admin\KemahKerjaKelompokController;
+use App\Http\Controllers\Admin\KemahKerjaPesertaController;
+use App\Http\Controllers\Admin\KemahKerjaRekapController;
 use App\Http\Controllers\Admin\KurikulumController;
 use App\Http\Controllers\Admin\MahasiswaController;
 use App\Http\Controllers\Admin\PeminjamanController;
@@ -81,7 +88,47 @@ Route::middleware(['auth:sanctum', 'role:dosen,asisten'])->group(function (): vo
         Route::get('/praktikum/{praktikum:praktikum_slug}/ekspor-kampus/download', [EksporKampusController::class, 'download']);
     });
 
+    Route::get('/kemah-kerja', [KemahKerjaController::class, 'index']);
+    Route::get('/kemah-kerja/{kegiatan:slug}', [KemahKerjaController::class, 'show'])
+        ->middleware('ampu-kemah-kerja');
+    Route::put('/kemah-kerja/{kegiatan}', [KemahKerjaController::class, 'update'])
+        ->middleware('ampu-kemah-kerja');
+
+    Route::middleware('ampu-kemah-kerja')
+        ->prefix('/kemah-kerja/{kegiatan:slug}')
+        ->group(function (): void {
+            Route::get('/kelompok', [KemahKerjaKelompokController::class, 'index']);
+            Route::post('/kelompok', [KemahKerjaKelompokController::class, 'store']);
+            Route::post('/kelompok/generate', [KemahKerjaKelompokController::class, 'generate']);
+            Route::put('/kelompok/{kelompok}', [KemahKerjaKelompokController::class, 'update']);
+            Route::delete('/kelompok/{kelompok}', [KemahKerjaKelompokController::class, 'destroy']);
+
+            Route::get('/peserta', [KemahKerjaPesertaController::class, 'index']);
+            Route::post('/peserta', [KemahKerjaPesertaController::class, 'store']);
+            Route::put('/peserta/kelompok', [KemahKerjaPesertaController::class, 'syncKelompok']);
+            Route::put('/peserta/{peserta}', [KemahKerjaPesertaController::class, 'update']);
+            Route::delete('/peserta/{peserta}', [KemahKerjaPesertaController::class, 'destroy']);
+
+            Route::get('/aturan', [KemahKerjaAturanController::class, 'index']);
+            Route::post('/aturan', [KemahKerjaAturanController::class, 'store']);
+            Route::put('/aturan/{aturan}', [KemahKerjaAturanController::class, 'update']);
+            Route::delete('/aturan/{aturan}', [KemahKerjaAturanController::class, 'destroy']);
+
+            Route::get('/kejadian', [KemahKerjaKejadianController::class, 'index']);
+            Route::post('/kejadian', [KemahKerjaKejadianController::class, 'store']);
+            Route::put('/kejadian/{kejadian}', [KemahKerjaKejadianController::class, 'update']);
+            Route::delete('/kejadian/{kejadian}', [KemahKerjaKejadianController::class, 'destroy']);
+
+            Route::get('/alokasi', [KemahKerjaAlokasiController::class, 'index']);
+            Route::put('/alokasi', [KemahKerjaAlokasiController::class, 'save']);
+
+            Route::get('/rekap', [KemahKerjaRekapController::class, 'index']);
+        });
+
     Route::middleware('role:dosen')->group(function (): void {
+        Route::post('/kemah-kerja', [KemahKerjaController::class, 'store']);
+        Route::delete('/kemah-kerja/{kegiatan}', [KemahKerjaController::class, 'destroy']);
+        Route::get('/dosen', [DosenController::class, 'index']);
         Route::get('/dosen', [DosenController::class, 'index']);
         Route::post('/dosen', [DosenController::class, 'store']);
         Route::put('/dosen/{dosen}', [DosenController::class, 'update']);
