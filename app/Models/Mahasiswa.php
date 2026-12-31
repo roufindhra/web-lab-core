@@ -18,6 +18,7 @@ use Laravel\Sanctum\HasApiTokens;
     'is_asisten',
     'pengampu_praktikum',
     'pengampu_plug',
+    'pengampu_kemah_kerja',
     'is_active_asisten',
     'password',
     'is_active_user',
@@ -41,6 +42,7 @@ class Mahasiswa extends Authenticatable
             'praktikum_kelompok' => 'array',
             'pengampu_praktikum' => 'array',
             'pengampu_plug' => 'array',
+            'pengampu_kemah_kerja' => 'array',
         ];
     }
 
