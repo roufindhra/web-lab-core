@@ -323,9 +323,35 @@ class RekapKampusService
      */
     public function rekap(Praktikum $praktikum): array
     {
+        return $this->rekapDenganAturan(
+            $praktikum,
+            $this->modePraktikum($praktikum),
+            $this->bobotPraktikum($praktikum),
+            $this->mappingPraktikum($praktikum),
+            $this->hurufMutu(),
+        );
+    }
+
+    /**
+     * Hitung rekap memakai aturan yang diberikan tanpa mengubah data tersimpan.
+     *
+     * @param  array<string, mixed>  $bobot
+     * @param  array<int, array<string, mixed>>  $mapping
+     * @param  array<int, array{min: float, huruf: string}>|null  $hurufMutu
+     * @return array{mahasiswa: array<int, array<string, mixed>>, bobot: array<string, float>, huruf_mutu: array<int, array{min: float, huruf: string}>}
+     */
+    public function rekapDenganAturan(
+        Praktikum $praktikum,
+        string $mode,
+        array $bobot,
+        array $mapping,
+        ?array $hurufMutu = null,
+    ): array {
         $students = $this->penilaian->mahasiswaUntuk($praktikum);
-        $bobot = $this->bobotPraktikum($praktikum);
-        $hurufMutu = $this->hurufMutu();
+        $bobot = $this->normalisasiBobot($bobot);
+        $mapping = $this->normalisasiMapping($mapping);
+        $hurufMutu ??= $this->hurufMutu();
+        usort($hurufMutu, fn (array $a, array $b): int => $b['min'] <=> $a['min']);
 
         $skor = [];
 
@@ -333,8 +359,8 @@ class RekapKampusService
             $skor[$student['id']] = [];
         }
 
-        if ($this->modePraktikum($praktikum) === self::MODE_AGENDA) {
-            $this->kumpulkanSkorAgenda($praktikum, $students, $skor);
+        if ($mode === self::MODE_AGENDA) {
+            $this->kumpulkanSkorAgenda($praktikum, $students, $skor, $mapping);
         } else {
             $this->kumpulkanSkorUjian($praktikum, $students, $skor);
             $this->kumpulkanSkorPertemuan($praktikum, $students, $skor);
@@ -342,6 +368,74 @@ class RekapKampusService
         }
 
         return $this->susunMahasiswa($students, $skor, $bobot, $hurufMutu);
+    }
+
+    /**
+     * Susun ringkasan distribusi nilai dari hasil rekap.
+     *
+     * @param  array{mahasiswa: array<int, array<string, mixed>>, bobot: array<string, float>, huruf_mutu: array<int, array{min: float, huruf: string}>}  $rekap
+     * @return array<string, mixed>
+     */
+    public function distribusi(array $rekap): array
+    {
+        $mahasiswa = $rekap['mahasiswa'];
+        $total = count($mahasiswa);
+        $nilai = collect($mahasiswa)
+            ->pluck('nilai_akhir')
+            ->filter(fn (mixed $value): bool => $value !== null)
+            ->map(fn (mixed $value): float => (float) $value)
+            ->values();
+        $dinilai = $nilai->count();
+        $belum = $total - $dinilai;
+
+        $urutan = $nilai->sort()->values();
+        $median = null;
+        if ($dinilai > 0) {
+            $tengah = intdiv($dinilai, 2);
+            $median = $dinilai % 2 === 1
+                ? (float) $urutan[$tengah]
+                : round(((float) $urutan[$tengah - 1] + (float) $urutan[$tengah]) / 2, 2);
+        }
+
+        $hurufMutu = collect($rekap['huruf_mutu'])->sortByDesc('min')->values();
+
+        $distribusiHuruf = $hurufMutu->map(function (array $item) use ($mahasiswa, $dinilai): array {
+            $jumlah = collect($mahasiswa)->where('huruf', $item['huruf'])->count();
+
+            return [
+                'huruf' => $item['huruf'],
+                'min' => (float) $item['min'],
+                'jumlah' => $jumlah,
+                'persentase' => $dinilai > 0 ? round($jumlah / $dinilai * 100, 2) : 0.0,
+            ];
+        })->values()->all();
+
+        $bins = [];
+        for ($i = 0; $i < 10; $i++) {
+            $bins[$i] = [
+                'label' => $i === 9 ? '90–100' : ($i * 10).'–<'.(($i + 1) * 10),
+                'min' => $i * 10,
+                'max' => $i === 9 ? 100 : ($i + 1) * 10,
+                'jumlah' => 0,
+            ];
+        }
+
+        foreach ($nilai as $angka) {
+            $index = $angka >= 100 ? 9 : max(0, min(9, (int) floor($angka / 10)));
+            $bins[$index]['jumlah']++;
+        }
+
+        return [
+            'total_mahasiswa' => $total,
+            'dinilai' => $dinilai,
+            'belum_dinilai' => $belum,
+            'rata_rata' => $dinilai > 0 ? round((float) $nilai->avg(), 2) : null,
+            'median' => $median,
+            'nilai_min' => $dinilai > 0 ? (float) $nilai->min() : null,
+            'nilai_maks' => $dinilai > 0 ? (float) $nilai->max() : null,
+            'distribusi_huruf' => $distribusiHuruf,
+            'histogram' => array_values($bins),
+        ];
     }
 
     /**
@@ -406,10 +500,12 @@ class RekapKampusService
      * @param  Collection<int, array{id: int, nama: string, nim: int, kelompok: string|null, plug: string}>  $students
      * @param  array<int, array<string, array{total: float, bobot: float}>>  $skor
      */
-    private function kumpulkanSkorAgenda(Praktikum $praktikum, Collection $students, array &$skor): void
-    {
-        $mapping = $this->mappingPraktikum($praktikum);
-
+    private function kumpulkanSkorAgenda(
+        Praktikum $praktikum,
+        Collection $students,
+        array &$skor,
+        array $mapping,
+    ): void {
         if ($mapping === []) {
             return;
         }

@@ -30,6 +30,80 @@ class EksporKampusController extends Controller
         ]);
     }
 
+    public function distribusi(Praktikum $praktikum): JsonResponse
+    {
+        $mode = $this->rekap->modePraktikum($praktikum);
+        $bobot = $this->rekap->bobotPraktikum($praktikum);
+        $mapping = $this->rekap->mappingPraktikum($praktikum);
+        $rekap = $this->rekap->rekapDenganAturan(
+            $praktikum,
+            $mode,
+            $bobot,
+            $mapping,
+            $this->rekap->hurufMutu(),
+        );
+
+        return response()->json([
+            'data' => array_merge([
+                'mode' => $mode,
+                'bobot' => $bobot,
+                'mapping' => $mapping,
+            ], $this->rekap->distribusi($rekap)),
+        ]);
+    }
+
+    public function preview(Request $request, Praktikum $praktikum): JsonResponse
+    {
+        $data = $request->validate([
+            'mode' => ['sometimes', Rule::in([RekapKampusService::MODE_KOMPONEN, RekapKampusService::MODE_AGENDA])],
+            'bobot' => ['sometimes', 'nullable', 'array'],
+            'bobot.case_based' => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:100'],
+            'bobot.project_based' => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:100'],
+            'bobot.tugas' => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:100'],
+            'bobot.kuis' => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:100'],
+            'bobot.ets' => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:100'],
+            'bobot.eas' => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:100'],
+            'mapping' => ['sometimes', 'nullable', 'array'],
+            'mapping.*.tipe' => ['required', Rule::in(['pertemuan', 'ujian', 'tugas'])],
+            'mapping.*.id' => ['required', 'integer', 'min:1'],
+            'mapping.*.kategori' => ['required', Rule::in(RekapKampusService::KATEGORI)],
+            'mapping.*.bobot' => ['required', 'numeric', 'min:0', 'max:100'],
+            'mapping.*.urutan' => ['nullable', 'integer', 'min:0'],
+        ]);
+
+        $mode = $data['mode'] ?? $this->rekap->modePraktikum($praktikum);
+        $bobot = $this->rekap->bobotPraktikum($praktikum);
+
+        if (is_array($data['bobot'] ?? null)) {
+            foreach (RekapKampusService::KATEGORI as $kategori) {
+                if (array_key_exists($kategori, $data['bobot']) && $data['bobot'][$kategori] !== null) {
+                    $bobot[$kategori] = (float) $data['bobot'][$kategori];
+                }
+            }
+        }
+
+        $bobot = $this->rekap->normalisasiBobot($bobot);
+        $mapping = array_key_exists('mapping', $data)
+            ? $this->rekap->normalisasiMapping($data['mapping'] ?? [])
+            : $this->rekap->mappingPraktikum($praktikum);
+
+        $rekap = $this->rekap->rekapDenganAturan(
+            $praktikum,
+            $mode,
+            $bobot,
+            $mapping,
+            $this->rekap->hurufMutu(),
+        );
+
+        return response()->json([
+            'data' => array_merge([
+                'mode' => $mode,
+                'bobot' => $bobot,
+                'mapping' => $mapping,
+            ], $this->rekap->distribusi($rekap)),
+        ]);
+    }
+
     public function simpanPengaturan(Request $request, Praktikum $praktikum): JsonResponse
     {
         if ($request->user()->role !== 'dosen') {

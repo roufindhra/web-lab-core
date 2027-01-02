@@ -7,6 +7,7 @@ use App\Http\Controllers\Admin\AuthController;
 use App\Http\Controllers\Admin\DashboardController;
 use App\Http\Controllers\Admin\DosenController;
 use App\Http\Controllers\Admin\EksporKampusController;
+use App\Http\Controllers\Admin\EksporNilaiController;
 use App\Http\Controllers\Admin\HargaSewaController;
 use App\Http\Controllers\Admin\KemahKerjaAlokasiController;
 use App\Http\Controllers\Admin\KemahKerjaAturanController;
@@ -91,8 +92,11 @@ Route::middleware(['auth:sanctum', 'role:dosen,asisten'])->group(function (): vo
         Route::post('/praktikum/{praktikum:praktikum_slug}/ujian-template', [UjianTemplateController::class, 'store']);
         Route::delete('/praktikum/{praktikum:praktikum_slug}/ujian-template/{template}', [UjianTemplateController::class, 'destroy']);
         Route::get('/praktikum/{praktikum:praktikum_slug}/ekspor-kampus/pengaturan', [EksporKampusController::class, 'pengaturan']);
+        Route::get('/praktikum/{praktikum:praktikum_slug}/ekspor-kampus/distribusi', [EksporKampusController::class, 'distribusi']);
+        Route::post('/praktikum/{praktikum:praktikum_slug}/ekspor-kampus/preview', [EksporKampusController::class, 'preview']);
         Route::put('/praktikum/{praktikum:praktikum_slug}/ekspor-kampus/pengaturan', [EksporKampusController::class, 'simpanPengaturan']);
         Route::get('/praktikum/{praktikum:praktikum_slug}/ekspor-kampus/download', [EksporKampusController::class, 'download']);
+        Route::get('/praktikum/{praktikum:praktikum_slug}/ekspor-nilai', [EksporNilaiController::class, 'download']);
     });
 
     Route::get('/kemah-kerja', [KemahKerjaController::class, 'index']);

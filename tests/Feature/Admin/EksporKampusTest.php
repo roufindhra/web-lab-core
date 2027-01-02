@@ -328,6 +328,28 @@ class EksporKampusTest extends TestCase
             ->assertJsonPath('mapping.0.kategori', 'project_based');
     }
 
+    public function test_ekspor_data_mentah_menghasilkan_workbook_xlsx(): void
+    {
+        Sanctum::actingAs($this->makeDosen());
+        $praktikum = $this->makePraktikum();
+        $slug = $praktikum->praktikum_slug;
+        $this->makeMahasiswa(117250001, $slug, 'Plug A', '1');
+
+        $response = $this->get("/api/admin/praktikum/{$slug}/ekspor-nilai")->assertOk();
+
+        $path = tempnam(sys_get_temp_dir(), 'nilai-mentah-');
+        file_put_contents($path, $response->getContent());
+        $spreadsheet = IOFactory::load($path);
+        unlink($path);
+
+        $names = $spreadsheet->getSheetNames();
+        $this->assertContains('Info', $names);
+        $this->assertContains('Rekap Nilai', $names);
+        $rekap = $spreadsheet->getSheetByName('Rekap Nilai');
+        $this->assertSame('NIM', $rekap->getCell('B1')->getValue());
+        $this->assertSame(117250001, (int) $rekap->getCell('B2')->getValue());
+    }
+
     public function test_total_bobot_must_be_100(): void
     {
         Sanctum::actingAs($this->makeDosen());

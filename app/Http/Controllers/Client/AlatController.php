@@ -17,12 +17,20 @@ class AlatController extends Controller
             ->get()
             ->groupBy('nama_alat')
             ->values()
-            ->map(fn ($group) => [
-                'nama_alat' => $group->first()->nama_alat,
-                'jumlah_unit' => $group->count(),
-                'jumlah_tersedia' => $group->where('ketersediaan', 'tersedia')->count(),
-                'items' => AlatResource::collection($group->values()),
-            ]);
+            ->map(function ($group) {
+                $jumlahUnit = $group->count();
+                $jumlahTersedia = $group->where('ketersediaan', 'tersedia')->count();
+
+                return [
+                    'nama_alat' => $group->first()->nama_alat,
+                    'jumlah_unit' => $jumlahUnit,
+                    'jumlah_tersedia' => $jumlahTersedia,
+                    'persentase_tersedia' => $jumlahUnit > 0
+                        ? round($jumlahTersedia / $jumlahUnit * 100, 2)
+                        : 0.0,
+                    'items' => AlatResource::collection($group->values()),
+                ];
+            });
 
         return response()->json(['data' => $alat]);
     }

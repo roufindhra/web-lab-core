@@ -118,6 +118,7 @@ class KemahKerjaController extends Controller
             'desa' => $kegiatan->desa,
             'tanggal_mulai' => $kegiatan->tanggal_mulai->format('Y-m-d'),
             'tanggal_selesai' => $kegiatan->tanggal_selesai->format('Y-m-d'),
+            'jumlah_hari' => max(1, (int) Carbon::parse($kegiatan->tanggal_mulai)->startOfDay()->diffInDays(Carbon::parse($kegiatan->tanggal_selesai)->startOfDay(), false)),
             'status' => $kegiatan->status,
             'deskripsi' => $kegiatan->deskripsi ?? '',
         ];

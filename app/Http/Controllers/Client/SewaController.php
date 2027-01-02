@@ -30,15 +30,58 @@ class SewaController extends Controller
             ->groupBy('nama_alat')
             ->values()
             ->filter(fn ($group) => $harga->has($group->first()->nama_alat))
-            ->map(fn ($group) => [
-                'nama_alat' => $group->first()->nama_alat,
-                'jumlah_unit' => (int) $group->sum('jumlah'),
-                'jumlah_tersedia' => (int) $group->where('ketersediaan', 'tersedia')->sum('jumlah'),
-                'tarif_per_hari' => (float) $harga->get($group->first()->nama_alat),
-            ])
+            ->map(function ($group) use ($harga) {
+                $jumlahUnit = (int) $group->sum('jumlah');
+                $jumlahTersedia = (int) $group->where('ketersediaan', 'tersedia')->sum('jumlah');
+
+                return [
+                    'nama_alat' => $group->first()->nama_alat,
+                    'jumlah_unit' => $jumlahUnit,
+                    'jumlah_tersedia' => $jumlahTersedia,
+                    'persentase_tersedia' => $jumlahUnit > 0
+                        ? round($jumlahTersedia / $jumlahUnit * 100, 2)
+                        : 0.0,
+                    'tarif_per_hari' => (float) $harga->get($group->first()->nama_alat),
+                ];
+            })
             ->values();
 
         return response()->json(['data' => $katalog]);
+    }
+
+    public function estimasi(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'tanggal_pinjam' => ['required', 'date'],
+            'tanggal_kembali' => ['required', 'date', 'after_or_equal:tanggal_pinjam'],
+            'items' => ['required', 'array', 'min:1'],
+            'items.*.nama_alat' => ['required', 'string', 'exists:harga_sewa,nama_alat'],
+            'items.*.jumlah' => ['required', 'integer', 'min:1'],
+        ]);
+
+        $hari = max(1, (int) Carbon::parse($validated['tanggal_pinjam'])->startOfDay()
+            ->diffInDays(Carbon::parse($validated['tanggal_kembali'])->startOfDay()) + 1);
+        $tarif = HargaSewa::query()->pluck('tarif_per_hari', 'nama_alat');
+
+        $items = collect($validated['items'])->map(function (array $item) use ($hari, $tarif): array {
+            $tarifItem = (float) $tarif->get($item['nama_alat'], 0);
+            $jumlah = (int) $item['jumlah'];
+
+            return [
+                'nama_alat' => $item['nama_alat'],
+                'jumlah' => $jumlah,
+                'tarif_per_hari' => $tarifItem,
+                'subtotal' => round($jumlah * $hari * $tarifItem, 2),
+            ];
+        })->values();
+
+        return response()->json([
+            'data' => [
+                'jumlah_hari' => $hari,
+                'items' => $items,
+                'total_estimasi' => round((float) $items->sum('subtotal'), 2),
+            ],
+        ]);
     }
 
     public function store(Request $request): JsonResponse

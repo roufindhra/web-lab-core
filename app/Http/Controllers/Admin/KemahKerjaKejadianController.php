@@ -22,6 +22,7 @@ class KemahKerjaKejadianController extends Controller
         $items = $kegiatan->kejadian()
             ->orderBy('hari_ke')
             ->orderBy('id')
+            ->with('aturan')
             ->get()
             ->map(fn (KemahKerjaKejadian $kejadian): array => $this->format($kejadian));
 
@@ -195,6 +196,16 @@ class KemahKerjaKejadianController extends Controller
      */
     private function format(KemahKerjaKejadian $kejadian): array
     {
+        $aturan = $kejadian->aturan;
+        $tingkat = (int) $kejadian->keparahan;
+        $bobotEfektif = 0.0;
+
+        if ($aturan) {
+            $bobotEfektif = $tingkat >= 1 && $tingkat <= 5
+                ? (float) $aturan->bobot * $tingkat / 5
+                : (float) $aturan->bobot;
+        }
+
         return [
             'id' => $kejadian->id,
             'kegiatan_id' => $kejadian->kegiatan_id,
@@ -205,6 +216,7 @@ class KemahKerjaKejadianController extends Controller
             'alokasi' => $kejadian->alokasi,
             'bobot_anggota' => (object) (is_array($kejadian->bobot_anggota) ? $kejadian->bobot_anggota : []),
             'keparahan' => $kejadian->keparahan,
+            'bobot_efektif' => $bobotEfektif,
             'catatan' => $kejadian->catatan ?? '',
         ];
     }

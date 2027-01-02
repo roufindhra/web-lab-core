@@ -178,6 +178,13 @@ class KemahKerjaPenilaianService
                 'kelompok_id' => $kelompok->id,
                 'nama' => $kelompok->nama,
                 'area' => $kelompok->area,
+                'kelompok' => [
+                    'id' => $kelompok->id,
+                    'kegiatan_id' => $kelompok->kegiatan_id,
+                    'nama' => $kelompok->nama,
+                    'area' => $kelompok->area ?? '',
+                    'ketua_id' => $kelompok->ketua_id,
+                ],
                 'jumlah_anggota' => $anggota->count(),
                 'pool' => $pool,
                 'total_persen' => $totalPersen,
