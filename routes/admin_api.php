@@ -80,6 +80,7 @@ Route::middleware(['auth:sanctum', 'role:dosen,asisten'])->group(function (): vo
         Route::delete('/praktikum/{praktikum:praktikum_slug}/tugas/{tugas}', [TugasController::class, 'destroy']);
         Route::get('/praktikum/{praktikum:praktikum_slug}/tugas/{tugas}/nilai', [TugasController::class, 'nilai']);
         Route::put('/praktikum/{praktikum:praktikum_slug}/tugas/{tugas}/nilai', [TugasController::class, 'simpanNilai']);
+        Route::put('/praktikum/{praktikum:praktikum_slug}/tugas/{tugas}/kontribusi', [TugasController::class, 'simpanKontribusi']);
         Route::get('/praktikum/{praktikum:praktikum_slug}/ujian', [UjianController::class, 'index']);
         Route::post('/praktikum/{praktikum:praktikum_slug}/ujian', [UjianController::class, 'store']);
         Route::get('/praktikum/{praktikum:praktikum_slug}/ujian/{ujian}', [UjianController::class, 'show']);

@@ -7,6 +7,7 @@ use App\Models\Praktikum;
 use App\Models\PraktikumNilai;
 use App\Models\PraktikumPertemuan;
 use App\Models\PraktikumTugas;
+use App\Models\PraktikumTugasKontribusi;
 use App\Models\PraktikumTugasNilai;
 use App\Models\PraktikumUjian;
 use App\Models\PraktikumUjianNilai;
@@ -186,18 +187,27 @@ class NilaiMahasiswaService
             ->where('mahasiswa_id', $mahasiswa->id)
             ->get()
             ->keyBy('tugas_id');
+        $kontribusiRows = PraktikumTugasKontribusi::query()
+            ->whereIn('tugas_id', $daftar->pluck('id'))
+            ->where('mahasiswa_id', $mahasiswa->id)
+            ->get()
+            ->keyBy('tugas_id');
 
         return $daftar->map(fn (PraktikumTugas $tugas): array => $this->satuTugas(
             $tugas,
             $nilaiRows->get($tugas->id),
+            $kontribusiRows->get($tugas->id),
         ))->values()->all();
     }
 
     /**
      * @return array<string, mixed>
      */
-    private function satuTugas(PraktikumTugas $tugas, ?PraktikumTugasNilai $row): array
-    {
+    private function satuTugas(
+        PraktikumTugas $tugas,
+        ?PraktikumTugasNilai $row,
+        ?PraktikumTugasKontribusi $kontribusi = null,
+    ): array {
         $modeNilai = $tugas->mode_penilaian === 'nilai';
         $nilaiMentah = is_array($row?->nilai) ? $row->nilai : [];
         $parameter = [];
@@ -228,6 +238,15 @@ class NilaiMahasiswaService
             }
         }
 
+        $pakaiKontribusi = $tugas->cakupan === 'kelompok'
+            && $modeNilai
+            && (bool) $tugas->pakai_bobot_kontribusi;
+        $bobotKontribusi = (float) ($kontribusi?->bobot ?? 100);
+        $faktor = $pakaiKontribusi
+            ? max(0.0, min(100.0, $bobotKontribusi)) / 100
+            : 1.0;
+        $totalKelompok = $jumlahBobot > 0 ? round($totalTerbobot / $jumlahBobot, 2) : null;
+
         return [
             'id' => $tugas->id,
             'nama' => $tugas->nama,
@@ -239,7 +258,9 @@ class NilaiMahasiswaService
             'mode_penilaian' => $tugas->mode_penilaian,
             'pertemuan_nomor' => $tugas->pertemuan?->nomor,
             'parameter' => $parameter,
-            'total' => $jumlahBobot > 0 ? round($totalTerbobot / $jumlahBobot, 2) : null,
+            'total' => $totalKelompok !== null ? round($totalKelompok * $faktor, 2) : null,
+            'bobot_kontribusi' => $bobotKontribusi,
+            'pakai_bobot_kontribusi' => $pakaiKontribusi,
             'status_persetujuan' => $modeNilai ? null : $row?->status,
             'catatan' => $modeNilai ? null : $row?->catatan,
         ];

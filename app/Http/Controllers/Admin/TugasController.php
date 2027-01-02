@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Mahasiswa;
 use App\Models\Praktikum;
 use App\Models\PraktikumTugas;
+use App\Models\PraktikumTugasKontribusi;
 use App\Models\PraktikumTugasNilai;
 use App\Services\RekapKampusService;
 use Illuminate\Http\JsonResponse;
@@ -63,6 +64,7 @@ class TugasController extends Controller
             'tanggal' => $data['tanggal'],
             'status' => $data['status'],
             'mode_penilaian' => $data['mode_penilaian'],
+            'pakai_bobot_kontribusi' => $data['pakai_bobot_kontribusi'],
             'parameter' => $data['parameter'],
         ]);
 
@@ -90,6 +92,7 @@ class TugasController extends Controller
             'tanggal' => $data['tanggal'],
             'status' => $data['status'],
             'mode_penilaian' => $data['mode_penilaian'],
+            'pakai_bobot_kontribusi' => $data['pakai_bobot_kontribusi'],
             'parameter' => $data['parameter'],
         ]);
 
@@ -330,6 +333,77 @@ class TugasController extends Controller
         ]);
     }
 
+    public function simpanKontribusi(Request $request, Praktikum $praktikum, PraktikumTugas $tugas): JsonResponse
+    {
+        $this->pastikanMilikPraktikum($praktikum, $tugas);
+        $this->pastikanBolehAkses($request, $praktikum, $tugas);
+
+        if ($tugas->cakupan !== 'kelompok' || $tugas->mode_penilaian !== 'nilai') {
+            throw ValidationException::withMessages([
+                'items' => 'Bobot kontribusi hanya berlaku untuk tugas kelompok dengan mode nilai angka.',
+            ]);
+        }
+
+        $data = $request->validate([
+            'items' => ['required', 'array', 'min:1'],
+            'items.*.mahasiswa_id' => ['required', 'integer', 'distinct'],
+            'items.*.bobot' => ['required', 'numeric', 'min:0', 'max:100'],
+        ]);
+
+        $plugRequest = $request->query('plug');
+        if ($plugRequest !== null) {
+            if (! is_string($plugRequest)) {
+                throw ValidationException::withMessages(['plug' => 'Plug tidak valid.']);
+            }
+            $this->pastikanPlugPraktikum($praktikum, $plugRequest);
+        }
+
+        $slug = $praktikum->praktikum_slug;
+        $mahasiswaMap = Mahasiswa::query()
+            ->whereIn('id', collect($data['items'])->pluck('mahasiswa_id'))
+            ->get()
+            ->keyBy('id');
+
+        $parsed = [];
+        foreach ($data['items'] as $index => $item) {
+            $mahasiswa = $mahasiswaMap->get((int) $item['mahasiswa_id']);
+            if (! $mahasiswa instanceof Mahasiswa) {
+                throw ValidationException::withMessages([
+                    "items.{$index}.mahasiswa_id" => 'Mahasiswa tidak ditemukan.',
+                ]);
+            }
+
+            $plugMahasiswa = (string) (($mahasiswa->praktikum_plug ?? [])[$slug] ?? '');
+            if ($plugMahasiswa === '' || ($tugas->plug !== null && $plugMahasiswa !== $tugas->plug)) {
+                throw ValidationException::withMessages([
+                    "items.{$index}.mahasiswa_id" => 'Mahasiswa tidak berada pada plug tugas ini.',
+                ]);
+            }
+
+            $parsed[] = [
+                'mahasiswa_id' => $mahasiswa->id,
+                'bobot' => (float) $item['bobot'],
+            ];
+        }
+
+        DB::transaction(function () use ($tugas, $parsed): void {
+            foreach ($parsed as $item) {
+                PraktikumTugasKontribusi::updateOrCreate(
+                    ['tugas_id' => $tugas->id, 'mahasiswa_id' => $item['mahasiswa_id']],
+                    ['bobot' => $item['bobot']],
+                );
+            }
+        });
+
+        return response()->json([
+            'data' => $this->nilaiData(
+                $praktikum,
+                $tugas,
+                is_string($plugRequest) ? $plugRequest : null,
+            ),
+        ]);
+    }
+
     /**
      * @return array<string, mixed>
      */
@@ -356,6 +430,7 @@ class TugasController extends Controller
             'tanggal' => ['nullable', 'date'],
             'status' => ['required', Rule::in(self::STATUS)],
             'mode_penilaian' => ['required', Rule::in(self::MODE_PENILAIAN)],
+            'pakai_bobot_kontribusi' => ['sometimes', 'boolean'],
             'parameter' => ['nullable', 'array'],
         ]);
 
@@ -434,6 +509,9 @@ class TugasController extends Controller
             'tanggal' => $data['tanggal'] ?? null,
             'status' => $data['status'],
             'mode_penilaian' => $data['mode_penilaian'],
+            'pakai_bobot_kontribusi' => ($data['cakupan'] === 'kelompok' && $data['mode_penilaian'] === 'nilai')
+                ? (bool) ($data['pakai_bobot_kontribusi'] ?? false)
+                : false,
             'parameter' => $parameter,
         ];
     }
@@ -470,13 +548,23 @@ class TugasController extends Controller
             ->get()
             ->keyBy('mahasiswa_id');
 
+        $kontribusiRows = PraktikumTugasKontribusi::query()
+            ->where('tugas_id', $tugas->id)
+            ->whereIn('mahasiswa_id', $mahasiswa->pluck('id'))
+            ->get()
+            ->keyBy('mahasiswa_id');
+
         $parameter = collect($tugas->parameter ?? [])
             ->filter(fn (mixed $item): bool => is_array($item) && isset($item['nama']))
             ->values();
 
         $modeNilai = $tugas->mode_penilaian === 'nilai';
 
-        return $mahasiswa->map(function (array $item) use ($nilaiRows, $parameter, $modeNilai): array {
+        $pakaiKontribusi = $tugas->cakupan === 'kelompok'
+            && $modeNilai
+            && (bool) $tugas->pakai_bobot_kontribusi;
+
+        return $mahasiswa->map(function (array $item) use ($nilaiRows, $kontribusiRows, $parameter, $modeNilai, $pakaiKontribusi): array {
             $row = $nilaiRows->get($item['id']);
             $nilaiMentah = is_array($row?->nilai) ? $row->nilai : [];
             $nilai = [];
@@ -498,6 +586,15 @@ class TugasController extends Controller
                 }
             }
 
+            $totalKelompok = $bobot > 0 ? round($total / $bobot, 2) : null;
+            $bobotKontribusi = (float) ($kontribusiRows->get($item['id'])?->bobot ?? 100);
+            $faktorKontribusi = $pakaiKontribusi
+                ? max(0.0, min(100.0, $bobotKontribusi)) / 100
+                : 1.0;
+            $totalAkhir = $totalKelompok !== null
+                ? round($totalKelompok * $faktorKontribusi, 2)
+                : null;
+
             return [
                 'mahasiswa_id' => $item['id'],
                 'nim' => $item['nim'],
@@ -505,7 +602,9 @@ class TugasController extends Controller
                 'kelompok' => $item['kelompok'],
                 'plug' => $item['plug'],
                 'nilai' => (object) $nilai,
-                'total' => $bobot > 0 ? round($total / $bobot, 2) : null,
+                'total' => $totalAkhir,
+                'total_kelompok' => $totalKelompok,
+                'bobot_kontribusi' => $bobotKontribusi,
                 'status' => $modeNilai ? null : $row?->status,
                 'catatan' => $modeNilai ? null : $row?->catatan,
                 'revisi' => (int) ($row?->revisi ?? 0),
@@ -533,6 +632,7 @@ class TugasController extends Controller
             'tanggal' => $tugas->tanggal?->format('Y-m-d'),
             'status' => $tugas->status,
             'mode_penilaian' => $tugas->mode_penilaian,
+            'pakai_bobot_kontribusi' => (bool) $tugas->pakai_bobot_kontribusi,
             'parameter' => array_values(is_array($tugas->parameter) ? $tugas->parameter : []),
             'created_at' => $tugas->created_at?->toISOString(),
             'updated_at' => $tugas->updated_at?->toISOString(),

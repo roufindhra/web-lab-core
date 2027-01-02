@@ -170,6 +170,71 @@ class TugasPenilaianTest extends TestCase
         ])->assertOk();
     }
 
+    public function test_bobot_kontribusi_kelompok_dipakai_dan_tetap_tersimpan_saat_nonaktif(): void
+    {
+        Sanctum::actingAs($this->makeDosen());
+        $praktikum = $this->makePraktikum();
+        $slug = $praktikum->praktikum_slug;
+        $budi = $this->makeMahasiswa(117250001, $slug, 'Plug A', '1');
+        $ani = $this->makeMahasiswa(117250002, $slug, 'Plug A', '1');
+
+        $payload = $this->tugasPayload([
+            'cakupan' => 'kelompok',
+            'pakai_bobot_kontribusi' => true,
+        ]);
+        $tugasId = $this->postJson("/api/admin/praktikum/{$slug}/tugas", $payload)
+            ->assertCreated()
+            ->assertJsonPath('pakai_bobot_kontribusi', true)
+            ->json('id');
+
+        $this->putJson("/api/admin/praktikum/{$slug}/tugas/{$tugasId}/nilai", [
+            'items' => [
+                ['mahasiswa_id' => $budi->id, 'nilai' => ['Isi' => 80]],
+                ['mahasiswa_id' => $ani->id, 'nilai' => ['Isi' => 80]],
+            ],
+        ])->assertOk();
+
+        $kontribusi = $this->putJson("/api/admin/praktikum/{$slug}/tugas/{$tugasId}/kontribusi", [
+            'items' => [
+                ['mahasiswa_id' => $budi->id, 'bobot' => 100],
+                ['mahasiswa_id' => $ani->id, 'bobot' => 50],
+            ],
+        ])->assertOk();
+
+        $rows = collect($kontribusi->json('data'))->keyBy('mahasiswa_id');
+        $this->assertSame(80.0, (float) $rows[$budi->id]['total']);
+        $this->assertSame(80.0, (float) $rows[$budi->id]['total_kelompok']);
+        $this->assertSame(40.0, (float) $rows[$ani->id]['total']);
+        $this->assertSame(50.0, (float) $rows[$ani->id]['bobot_kontribusi']);
+
+        $nonaktif = $this->tugasPayload([
+            'cakupan' => 'kelompok',
+            'pakai_bobot_kontribusi' => false,
+        ]);
+        $this->putJson("/api/admin/praktikum/{$slug}/tugas/{$tugasId}", $nonaktif)
+            ->assertOk()
+            ->assertJsonPath('pakai_bobot_kontribusi', false);
+
+        $rowsNonaktif = collect(
+            $this->getJson("/api/admin/praktikum/{$slug}/tugas/{$tugasId}/nilai")->json('data')
+        )->keyBy('mahasiswa_id');
+        $this->assertSame(80.0, (float) $rowsNonaktif[$budi->id]['total']);
+        $this->assertSame(80.0, (float) $rowsNonaktif[$ani->id]['total']);
+        $this->assertSame(50.0, (float) $rowsNonaktif[$ani->id]['bobot_kontribusi']);
+
+        $aktifLagi = $this->tugasPayload([
+            'cakupan' => 'kelompok',
+            'pakai_bobot_kontribusi' => true,
+        ]);
+        $this->putJson("/api/admin/praktikum/{$slug}/tugas/{$tugasId}", $aktifLagi)->assertOk();
+
+        $rowsAktif = collect(
+            $this->getJson("/api/admin/praktikum/{$slug}/tugas/{$tugasId}/nilai")->json('data')
+        )->keyBy('mahasiswa_id');
+        $this->assertSame(80.0, (float) $rowsAktif[$budi->id]['total']);
+        $this->assertSame(40.0, (float) $rowsAktif[$ani->id]['total']);
+    }
+
     public function test_tugas_is_aggregated_for_campus_export_and_can_be_mapped_by_agenda(): void
     {
         Sanctum::actingAs($this->makeDosen());

@@ -18,6 +18,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'tanggal',
     'status',
     'mode_penilaian',
+    'pakai_bobot_kontribusi',
     'parameter',
 ])]
 class PraktikumTugas extends Model
@@ -28,6 +29,7 @@ class PraktikumTugas extends Model
     {
         return [
             'tanggal' => 'date:Y-m-d',
+            'pakai_bobot_kontribusi' => 'boolean',
             'parameter' => 'array',
         ];
     }
@@ -45,5 +47,10 @@ class PraktikumTugas extends Model
     public function nilai(): HasMany
     {
         return $this->hasMany(PraktikumTugasNilai::class, 'tugas_id');
+    }
+
+    public function kontribusi(): HasMany
+    {
+        return $this->hasMany(PraktikumTugasKontribusi::class, 'tugas_id');
     }
 }

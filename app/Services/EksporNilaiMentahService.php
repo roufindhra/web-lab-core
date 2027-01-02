@@ -283,8 +283,9 @@ class EksporNilaiMentahService
                 $sheet->setCellValue([1, $row], $baris['label']);
                 $sheet->setCellValue([2, $row], $baris['sublabel']);
                 $col = 3;
+                $tampilan = (array) ($baris['tampilan'] ?? []);
                 foreach ($section['komponen'] as $komponen) {
-                    $sheet->setCellValue([$col++, $row], $baris['tampilan']['komponen:'.$komponen['id']] ?? '');
+                    $sheet->setCellValue([$col++, $row], $tampilan['komponen:'.$komponen['id']] ?? '');
                 }
                 $sheet->setCellValue([$col++, $row], $baris['subtotal']);
                 $sheet->setCellValue([$col, $row], $baris['status']);

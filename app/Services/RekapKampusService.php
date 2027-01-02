@@ -8,6 +8,7 @@ use App\Models\PraktikumEksporKampus;
 use App\Models\PraktikumNilai;
 use App\Models\PraktikumPertemuan;
 use App\Models\PraktikumTugas;
+use App\Models\PraktikumTugasKontribusi;
 use App\Models\PraktikumTugasNilai;
 use App\Models\PraktikumUjian;
 use Illuminate\Support\Collection;
@@ -524,6 +525,10 @@ class RekapKampusService
             ->whereIn('tugas_id', $tugasList->keys())
             ->get()
             ->groupBy('tugas_id');
+        $kontribusiTugas = PraktikumTugasKontribusi::query()
+            ->whereIn('tugas_id', $tugasList->keys())
+            ->get()
+            ->groupBy('tugas_id');
         $cacheUjian = [];
 
         foreach ($mapping as $item) {
@@ -599,6 +604,7 @@ class RekapKampusService
             }
 
             $barisTugas = $nilaiTugas->get($tugas->id)?->keyBy('mahasiswa_id');
+            $bobotKontribusi = $kontribusiTugas->get($tugas->id)?->keyBy('mahasiswa_id');
 
             foreach ($students as $student) {
                 $row = $barisTugas?->get($student['id']);
@@ -607,6 +613,11 @@ class RekapKampusService
                 if ($nilai === null) {
                     continue;
                 }
+
+                $nilai *= $this->faktorKontribusi(
+                    $tugas,
+                    $bobotKontribusi?->get($student['id'])?->bobot,
+                );
 
                 $this->tambahSkor($skor, $student['id'], $item['kategori'], $nilai, $bobotCard);
             }
@@ -838,42 +849,65 @@ class RekapKampusService
             ->whereIn('tugas_id', $daftarTugas->pluck('id'))
             ->get()
             ->groupBy('tugas_id');
+        $kontribusiRows = PraktikumTugasKontribusi::query()
+            ->whereIn('tugas_id', $daftarTugas->pluck('id'))
+            ->get()
+            ->groupBy('tugas_id');
 
         foreach ($daftarTugas as $tugas) {
             /** @var PraktikumTugas $tugas */
             $parameter = collect($tugas->parameter ?? []);
             $barisTugas = $nilaiRows->get($tugas->id)?->keyBy('mahasiswa_id');
+            $bobotKontribusi = $kontribusiRows->get($tugas->id)?->keyBy('mahasiswa_id');
 
-            foreach ($parameter as $item) {
-                if (! is_array($item) || ! isset($item['nama'])) {
-                    continue;
-                }
+            foreach ($students as $student) {
+                $row = $barisTugas?->get($student['id']);
+                $faktor = $this->faktorKontribusi(
+                    $tugas,
+                    $bobotKontribusi?->get($student['id'])?->bobot,
+                );
 
-                $kategori = $item['kategoriResmi'] ?? null;
-                if (! in_array($kategori, self::KATEGORI, true)) {
-                    continue;
-                }
+                foreach ($parameter as $item) {
+                    if (! is_array($item) || ! isset($item['nama'])) {
+                        continue;
+                    }
 
-                $bobotItem = (float) ($item['bobot'] ?? 0);
-                if ($bobotItem <= 0) {
-                    continue;
-                }
+                    $kategori = $item['kategoriResmi'] ?? null;
+                    if (! in_array($kategori, self::KATEGORI, true)) {
+                        continue;
+                    }
 
-                foreach ($students as $student) {
-                    $row = $barisTugas?->get($student['id']);
+                    $bobotItem = (float) ($item['bobot'] ?? 0);
+                    if ($bobotItem <= 0) {
+                        continue;
+                    }
+
                     $raw = is_array($row?->nilai) ? ($row->nilai[$item['nama']] ?? null) : null;
 
                     if (! is_numeric($raw)) {
                         continue;
                     }
 
-                    $nilai = max(0.0, min(100.0, (float) $raw));
+                    $nilai = max(0.0, min(100.0, (float) $raw)) * $faktor;
                     $skor[$student['id']][$kategori] ??= ['total' => 0.0, 'bobot' => 0.0];
                     $skor[$student['id']][$kategori]['total'] += $nilai * $bobotItem;
                     $skor[$student['id']][$kategori]['bobot'] += $bobotItem;
                 }
             }
         }
+    }
+
+    private function faktorKontribusi(PraktikumTugas $tugas, mixed $bobot): float
+    {
+        if ($tugas->cakupan !== 'kelompok'
+            || $tugas->mode_penilaian !== 'nilai'
+            || ! $tugas->pakai_bobot_kontribusi) {
+            return 1.0;
+        }
+
+        $nilai = is_numeric($bobot) ? (float) $bobot : 100.0;
+
+        return max(0.0, min(100.0, $nilai)) / 100;
     }
 
     /**
