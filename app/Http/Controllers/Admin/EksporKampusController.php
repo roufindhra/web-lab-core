@@ -46,7 +46,7 @@ class EksporKampusController extends Controller
             'bobot.ets' => ['required', 'numeric', 'min:0', 'max:100'],
             'bobot.eas' => ['required', 'numeric', 'min:0', 'max:100'],
             'mapping' => ['nullable', 'array'],
-            'mapping.*.tipe' => ['required', Rule::in(['pertemuan', 'ujian'])],
+            'mapping.*.tipe' => ['required', Rule::in(['pertemuan', 'ujian', 'tugas'])],
             'mapping.*.id' => ['required', 'integer', 'min:1'],
             'mapping.*.kategori' => ['required', Rule::in(RekapKampusService::KATEGORI)],
             'mapping.*.bobot' => ['required', 'numeric', 'min:0', 'max:100'],
@@ -98,14 +98,21 @@ class EksporKampusController extends Controller
     {
         $pertemuanIds = $praktikum->pertemuan()->pluck('id')->all();
         $ujianIds = $praktikum->ujian()->pluck('id')->all();
+        $tugasIds = $praktikum->tugas()
+            ->where('mode_penilaian', 'nilai')
+            ->pluck('id')
+            ->all();
         $terlihat = [];
 
         foreach ($mapping as $index => $item) {
             $id = (int) ($item['id'] ?? 0);
             $tipe = (string) ($item['tipe'] ?? '');
-            $valid = $tipe === 'pertemuan'
-                ? in_array($id, $pertemuanIds, true)
-                : in_array($id, $ujianIds, true);
+            $valid = match ($tipe) {
+                'pertemuan' => in_array($id, $pertemuanIds, true),
+                'ujian' => in_array($id, $ujianIds, true),
+                'tugas' => in_array($id, $tugasIds, true),
+                default => false,
+            };
 
             if (! $valid) {
                 throw ValidationException::withMessages([

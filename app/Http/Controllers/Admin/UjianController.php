@@ -133,6 +133,7 @@ class UjianController extends Controller
             'perubahan.*.entitas' => ['required', 'string', 'max:191'],
             'perubahan.*.komponen' => ['required', 'string', 'max:191'],
             'perubahan.*.nilai' => ['nullable'],
+            'perubahan.*.revisi' => ['nullable', 'integer', 'min:0'],
             'search' => ['nullable', 'string', 'max:255'],
             'filters' => ['nullable'],
             'sorts' => ['nullable'],

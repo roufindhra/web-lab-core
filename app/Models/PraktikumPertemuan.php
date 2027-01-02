@@ -45,4 +45,9 @@ class PraktikumPertemuan extends Model
     {
         return $this->hasMany(PraktikumNilai::class, 'pertemuan_id');
     }
+
+    public function tugas(): HasMany
+    {
+        return $this->hasMany(PraktikumTugas::class, 'pertemuan_id');
+    }
 }

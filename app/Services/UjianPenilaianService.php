@@ -37,6 +37,7 @@ class UjianPenilaianService
         $students = $this->students($praktikum, $ujian->plug);
         $plugs = $this->plugs($praktikum, $ujian->plug);
         $nilaiMap = $this->nilaiMap($ujian);
+        $revisiMap = $this->revisiMap($ujian);
 
         $search = trim((string) ($params['search'] ?? ''));
         $filters = $params['filters'] ?? [];
@@ -61,6 +62,7 @@ class UjianPenilaianService
                 $students,
                 $plugs,
                 $nilaiMap,
+                $revisiMap,
             );
 
             $filterOptions = $this->filterOptions($cakupan, $baris, $komponenCakupan);
@@ -165,12 +167,17 @@ class UjianPenilaianService
 
         /** @var array<string, array<string, mixed>> $perEntitas */
         $perEntitas = [];
+        /** @var array<string, int|null> $expectedRevisi */
+        $expectedRevisi = [];
 
         foreach ($perubahan as $item) {
             $cakupan = $item['cakupan'];
             $entitas = (string) $item['entitas'];
             $komponenKey = $item['komponen'];
             $nilaiBaru = $item['nilai'] ?? null;
+            $entitasKey = $cakupan.':'.$entitas;
+            $revisi = $item['revisi'] ?? null;
+            $revisi = $revisi === null ? null : (int) $revisi;
 
             if (! in_array($cakupan, self::CAKUPAN, true)) {
                 throw ValidationException::withMessages([
@@ -191,8 +198,21 @@ class UjianPenilaianService
                 ]);
             }
 
+            if ($revisi !== null) {
+                if (array_key_exists($entitasKey, $expectedRevisi)
+                    && $expectedRevisi[$entitasKey] !== null
+                    && $expectedRevisi[$entitasKey] !== $revisi) {
+                    throw ValidationException::withMessages([
+                        'perubahan' => 'Revisi untuk entitas yang sama tidak konsisten.',
+                    ]);
+                }
+                $expectedRevisi[$entitasKey] = $revisi;
+            } else {
+                $expectedRevisi[$entitasKey] ??= null;
+            }
+
             if ($nilaiBaru === null || $nilaiBaru === '') {
-                $perEntitas[$cakupan.':'.$entitas][$komponenKey] = null;
+                $perEntitas[$entitasKey][$komponenKey] = null;
 
                 continue;
             }
@@ -203,17 +223,27 @@ class UjianPenilaianService
                 ]);
             }
 
-            $perEntitas[$cakupan.':'.$entitas][$komponenKey] = $nilaiBaru;
+            $perEntitas[$entitasKey][$komponenKey] = $nilaiBaru;
         }
 
-        DB::transaction(function () use ($ujian, $perEntitas): void {
+        ksort($perEntitas);
+
+        DB::transaction(function () use ($ujian, $perEntitas, $expectedRevisi): void {
             foreach ($perEntitas as $entitasKey => $perubahanKomponen) {
                 $row = PraktikumUjianNilai::query()
                     ->where('ujian_id', $ujian->id)
                     ->where('entitas_key', $entitasKey)
+                    ->lockForUpdate()
                     ->first();
 
-                $nilai = $row?->nilai ?? [];
+                $currentRevisi = (int) ($row?->revisi ?? 0);
+                $expected = $expectedRevisi[$entitasKey] ?? null;
+
+                if ($expected !== null && $expected !== $currentRevisi) {
+                    abort(409, 'Nilai ujian sudah diubah pengguna lain. Muat ulang data terbaru.');
+                }
+
+                $nilai = is_array($row?->nilai) ? $row->nilai : [];
 
                 foreach ($perubahanKomponen as $key => $value) {
                     if ($value === null) {
@@ -231,7 +261,7 @@ class UjianPenilaianService
 
                 PraktikumUjianNilai::updateOrCreate(
                     ['ujian_id' => $ujian->id, 'entitas_key' => $entitasKey],
-                    ['nilai' => $nilai],
+                    ['nilai' => $nilai, 'revisi' => $currentRevisi + 1],
                 );
             }
         });
@@ -630,10 +660,23 @@ class UjianPenilaianService
     }
 
     /**
+     * @return array<string, int>
+     */
+    private function revisiMap(PraktikumUjian $ujian): array
+    {
+        return PraktikumUjianNilai::query()
+            ->where('ujian_id', $ujian->id)
+            ->get()
+            ->mapWithKeys(fn (PraktikumUjianNilai $row): array => [$row->entitas_key => (int) $row->revisi])
+            ->all();
+    }
+
+    /**
      * @param  array<int, array<string, mixed>>  $komponen
      * @param  Collection<int, array{id: int, nama: string, nim: int, kelompok: string|null, plug: string}>  $students
      * @param  array<int, string>  $plugs
      * @param  array<string, array<string, mixed>>  $nilaiMap
+     * @param  array<string, int>  $revisiMap
      * @return array<int, array<string, mixed>>
      */
     private function buildRows(
@@ -643,11 +686,12 @@ class UjianPenilaianService
         Collection $students,
         array $plugs,
         array $nilaiMap,
+        array $revisiMap,
     ): array {
         return match ($cakupan) {
-            'individu' => $this->buildIndividuRows($komponen, $logika, $students, $nilaiMap),
-            'kelompok' => $this->buildKelompokRows($komponen, $logika, $students, $plugs, $nilaiMap),
-            'plug' => $this->buildPlugRows($komponen, $logika, $students, $plugs, $nilaiMap),
+            'individu' => $this->buildIndividuRows($komponen, $logika, $students, $nilaiMap, $revisiMap),
+            'kelompok' => $this->buildKelompokRows($komponen, $logika, $students, $plugs, $nilaiMap, $revisiMap),
+            'plug' => $this->buildPlugRows($komponen, $logika, $students, $plugs, $nilaiMap, $revisiMap),
             default => [],
         };
     }
@@ -657,15 +701,16 @@ class UjianPenilaianService
      * @param  array{normalisasi: string, pembulatan: int, kkm: float|null}  $logika
      * @param  Collection<int, array{id: int, nama: string, nim: int, kelompok: string|null, plug: string}>  $students
      * @param  array<string, array<string, mixed>>  $nilaiMap
+     * @param  array<string, int>  $revisiMap
      * @return array<int, array<string, mixed>>
      */
-    private function buildIndividuRows(array $komponen, array $logika, Collection $students, array $nilaiMap): array
+    private function buildIndividuRows(array $komponen, array $logika, Collection $students, array $nilaiMap, array $revisiMap): array
     {
         return $students
             ->sort(fn (array $a, array $b): int => $this->bandingAlami($a['kelompok'], $b['kelompok'])
                 ?: ((int) $a['nim'] <=> (int) $b['nim']))
             ->values()
-            ->map(function (array $student) use ($komponen, $logika, $nilaiMap): array {
+            ->map(function (array $student) use ($komponen, $logika, $nilaiMap, $revisiMap): array {
                 return $this->makeRow(
                     cakupan: 'individu',
                     key: (string) $student['id'],
@@ -679,6 +724,7 @@ class UjianPenilaianService
                     komponen: $komponen,
                     logika: $logika,
                     nilaiMap: $nilaiMap,
+                    revisiMap: $revisiMap,
                 );
             })
             ->all();
@@ -690,6 +736,7 @@ class UjianPenilaianService
      * @param  Collection<int, array{id: int, nama: string, nim: int, kelompok: string|null, plug: string}>  $students
      * @param  array<int, string>  $plugs
      * @param  array<string, array<string, mixed>>  $nilaiMap
+     * @param  array<string, int>  $revisiMap
      * @return array<int, array<string, mixed>>
      */
     private function buildKelompokRows(
@@ -698,6 +745,7 @@ class UjianPenilaianService
         Collection $students,
         array $plugs,
         array $nilaiMap,
+        array $revisiMap,
     ): array {
         $rows = [];
 
@@ -722,6 +770,7 @@ class UjianPenilaianService
                     komponen: $komponen,
                     logika: $logika,
                     nilaiMap: $nilaiMap,
+                    revisiMap: $revisiMap,
                 );
             }
         }
@@ -738,6 +787,7 @@ class UjianPenilaianService
      * @param  Collection<int, array{id: int, nama: string, nim: int, kelompok: string|null, plug: string}>  $students
      * @param  array<int, string>  $plugs
      * @param  array<string, array<string, mixed>>  $nilaiMap
+     * @param  array<string, int>  $revisiMap
      * @return array<int, array<string, mixed>>
      */
     private function buildPlugRows(
@@ -746,6 +796,7 @@ class UjianPenilaianService
         Collection $students,
         array $plugs,
         array $nilaiMap,
+        array $revisiMap,
     ): array {
         return collect($plugs)
             ->map(fn (string $plug): array => $this->makeRow(
@@ -761,6 +812,7 @@ class UjianPenilaianService
                 komponen: $komponen,
                 logika: $logika,
                 nilaiMap: $nilaiMap,
+                revisiMap: $revisiMap,
             ))
             ->values()
             ->all();
@@ -770,6 +822,7 @@ class UjianPenilaianService
      * @param  array<int, array<string, mixed>>  $komponen
      * @param  array{normalisasi: string, pembulatan: int, kkm: float|null}  $logika
      * @param  array<string, array<string, mixed>>  $nilaiMap
+     * @param  array<string, int>  $revisiMap
      * @return array<string, mixed>
      */
     private function makeRow(
@@ -785,8 +838,10 @@ class UjianPenilaianService
         array $komponen,
         array $logika,
         array $nilaiMap,
+        array $revisiMap,
     ): array {
-        $nilai = $nilaiMap[$cakupan.':'.$key] ?? [];
+        $entitasKey = $cakupan.':'.$key;
+        $nilai = $nilaiMap[$entitasKey] ?? [];
         $tampilan = [];
         $sort = [];
 
@@ -818,6 +873,7 @@ class UjianPenilaianService
             'kelompok' => $kelompok,
             'plug' => $plug,
             'nilai' => $nilai,
+            'revisi' => (int) ($revisiMap[$entitasKey] ?? 0),
             'tampilan' => $tampilan,
             'sortValues' => $sort + [
                 'nim' => $nim,

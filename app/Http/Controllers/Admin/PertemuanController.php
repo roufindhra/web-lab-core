@@ -75,13 +75,19 @@ class PertemuanController extends Controller
             ->whereIn('mahasiswa_id', $mahasiswaIds)
             ->get();
 
-        $data = $mahasiswaIds->map(fn (int $id) => [
-            'mahasiswa_id' => $id,
-            'nilai' => $nilaiRows
-                ->where('mahasiswa_id', $id)
-                ->mapWithKeys(fn (PraktikumNilai $row) => [(string) $row->pertemuan_id => $row->nilai])
-                ->all(),
-        ])->values();
+        $data = $mahasiswaIds->map(function (int $id) use ($nilaiRows) {
+            $rows = $nilaiRows->where('mahasiswa_id', $id);
+
+            return [
+                'mahasiswa_id' => $id,
+                'nilai' => $rows
+                    ->mapWithKeys(fn (PraktikumNilai $row) => [(string) $row->pertemuan_id => $row->nilai])
+                    ->all(),
+                'revisi' => $rows
+                    ->mapWithKeys(fn (PraktikumNilai $row) => [(string) $row->pertemuan_id => (int) $row->revisi])
+                    ->all(),
+            ];
+        })->values();
 
         return response()->json(['data' => $data]);
     }
@@ -96,11 +102,25 @@ class PertemuanController extends Controller
 
         $data = $request->validate([
             'nilai' => ['present', 'array'],
+            'revisi' => ['nullable', 'array'],
         ]);
 
         $parameterNama = collect($pertemuan->parameter)->pluck('nama')->all();
         $errors = [];
         $parsed = [];
+        $expectedRevisi = [];
+
+        foreach ($data['revisi'] ?? [] as $mahasiswaId => $revisi) {
+            if (! is_numeric($mahasiswaId) || $revisi === null) {
+                continue;
+            }
+            if (! is_numeric($revisi) || (int) $revisi < 0) {
+                $errors[] = "Revisi mahasiswa {$mahasiswaId} tidak valid.";
+
+                continue;
+            }
+            $expectedRevisi[(int) $mahasiswaId] = (int) $revisi;
+        }
 
         foreach ($data['nilai'] as $mahasiswaId => $values) {
             if (! is_numeric($mahasiswaId) || ! Mahasiswa::whereKey($mahasiswaId)->exists()) {
@@ -115,48 +135,89 @@ class PertemuanController extends Controller
                 continue;
             }
 
-            $clean = [];
+            $patch = [];
             foreach ($values as $nama => $value) {
                 if (! in_array($nama, $parameterNama, true)) {
                     $errors[] = "Parameter '{$nama}' tidak ada pada pertemuan {$pertemuan->nomor}.";
 
                     continue;
                 }
-                if ($value !== null && (! is_numeric($value) || $value < 0 || $value > 100)) {
+                if ($value === null || $value === '') {
+                    $patch[$nama] = null;
+
+                    continue;
+                }
+                if (! is_numeric($value) || $value < 0 || $value > 100) {
                     $errors[] = "Nilai '{$nama}' mahasiswa {$mahasiswaId} harus angka 0-100.";
 
                     continue;
                 }
-                if ($value !== null && $value !== '') {
-                    $clean[$nama] = (float) $value;
-                }
+                $patch[$nama] = (float) $value;
             }
-            $parsed[(int) $mahasiswaId] = $clean;
+            $parsed[(int) $mahasiswaId] = $patch;
         }
 
         if ($errors !== []) {
             return response()->json(['message' => implode(' ', array_unique($errors))], 422);
         }
 
-        DB::transaction(function () use ($parsed, $pertemuan) {
-            foreach ($parsed as $mahasiswaId => $values) {
-                if ($values === []) {
-                    PraktikumNilai::query()
-                        ->where('pertemuan_id', $pertemuan->id)
-                        ->where('mahasiswa_id', $mahasiswaId)
-                        ->delete();
+        $revisiBaru = [];
+        $mahasiswaIds = array_keys($parsed);
+        sort($mahasiswaIds);
+
+        DB::transaction(function () use ($parsed, $expectedRevisi, $mahasiswaIds, $pertemuan, &$revisiBaru) {
+            foreach ($mahasiswaIds as $mahasiswaId) {
+                $patch = $parsed[$mahasiswaId];
+
+                if ($patch === []) {
+                    continue;
+                }
+
+                $row = PraktikumNilai::query()
+                    ->where('pertemuan_id', $pertemuan->id)
+                    ->where('mahasiswa_id', $mahasiswaId)
+                    ->lockForUpdate()
+                    ->first();
+
+                $currentRevisi = (int) ($row?->revisi ?? 0);
+                $expected = $expectedRevisi[$mahasiswaId] ?? null;
+
+                if ($expected !== null && $expected !== $currentRevisi) {
+                    abort(409, 'Nilai pertemuan sudah diubah pengguna lain. Muat ulang data terbaru.');
+                }
+
+                $nilai = is_array($row?->nilai) ? $row->nilai : [];
+
+                foreach ($patch as $nama => $value) {
+                    if ($value === null) {
+                        unset($nilai[$nama]);
+                    } else {
+                        $nilai[$nama] = $value;
+                    }
+                }
+
+                if ($nilai === []) {
+                    $row?->delete();
+                    $revisiBaru[(string) $mahasiswaId] = 0;
 
                     continue;
                 }
 
+                $newRevisi = $currentRevisi + 1;
+
                 PraktikumNilai::updateOrCreate(
                     ['pertemuan_id' => $pertemuan->id, 'mahasiswa_id' => $mahasiswaId],
-                    ['nilai' => $values],
+                    ['nilai' => $nilai, 'revisi' => $newRevisi],
                 );
+
+                $revisiBaru[(string) $mahasiswaId] = $newRevisi;
             }
         });
 
-        return response()->json(['message' => "Nilai pertemuan {$pertemuan->nomor} plug {$plug} tersimpan."]);
+        return response()->json([
+            'message' => "Nilai pertemuan {$pertemuan->nomor} plug {$plug} tersimpan.",
+            'revisi' => (object) $revisiBaru,
+        ]);
     }
 
     private function resolvePlug(Praktikum $praktikum, string $plug): array

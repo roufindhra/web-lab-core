@@ -7,6 +7,8 @@ use App\Models\Praktikum;
 use App\Models\PraktikumKurikulum;
 use App\Models\PraktikumNilai;
 use App\Models\PraktikumPertemuan;
+use App\Models\PraktikumTugas;
+use App\Models\PraktikumTugasNilai;
 use App\Models\PraktikumUjian;
 use App\Models\PraktikumUjianNilai;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -294,6 +296,105 @@ class NilaiTest extends TestCase
 
         $this->assertSame('Ya', $komponen['hadir']['nilai_tampilan']);
         $this->assertSame('Salah', $komponen['jawab']['nilai_tampilan']);
+    }
+
+    public function test_client_gets_numeric_and_approval_tugas_for_their_plug(): void
+    {
+        $praktikum = $this->makePraktikum();
+        $mahasiswa = $this->makeMahasiswa(117250001, 'Plug A', '1');
+
+        $numeric = PraktikumTugas::create([
+            'praktikum_id' => $praktikum->id,
+            'pertemuan_id' => null,
+            'nama' => 'Laporan 1',
+            'deskripsi' => 'Laporan praktikum pertama.',
+            'jenis' => 'laporan_praktikum',
+            'cakupan' => 'individu',
+            'plug' => 'Plug A',
+            'tanggal' => '2026-12-10',
+            'status' => 'aktif',
+            'mode_penilaian' => 'nilai',
+            'parameter' => [
+                ['nama' => 'Isi', 'bobot' => 40, 'kategoriResmi' => 'tugas'],
+                ['nama' => 'Format', 'bobot' => 60, 'kategoriResmi' => 'tugas'],
+            ],
+        ]);
+
+        PraktikumTugasNilai::create([
+            'tugas_id' => $numeric->id,
+            'mahasiswa_id' => $mahasiswa->id,
+            'nilai' => ['Isi' => 80, 'Format' => 90],
+        ]);
+
+        $approval = PraktikumTugas::create([
+            'praktikum_id' => $praktikum->id,
+            'pertemuan_id' => null,
+            'nama' => 'Progress Laporan',
+            'deskripsi' => null,
+            'jenis' => 'laporan_praktikum',
+            'cakupan' => 'kelompok',
+            'plug' => null,
+            'tanggal' => null,
+            'status' => 'aktif',
+            'mode_penilaian' => 'persetujuan',
+            'parameter' => [],
+        ]);
+
+        PraktikumTugasNilai::create([
+            'tugas_id' => $approval->id,
+            'mahasiswa_id' => $mahasiswa->id,
+            'nilai' => null,
+            'status' => 'approved',
+            'catatan' => 'Sudah lengkap',
+        ]);
+
+        PraktikumTugas::create([
+            'praktikum_id' => $praktikum->id,
+            'pertemuan_id' => null,
+            'nama' => 'Draft Tugas',
+            'deskripsi' => null,
+            'jenis' => 'tugas',
+            'cakupan' => 'individu',
+            'plug' => 'Plug A',
+            'tanggal' => null,
+            'status' => 'draft',
+            'mode_penilaian' => 'nilai',
+            'parameter' => [
+                ['nama' => 'Nilai', 'bobot' => 100, 'kategoriResmi' => 'tugas'],
+            ],
+        ]);
+
+        PraktikumTugas::create([
+            'praktikum_id' => $praktikum->id,
+            'pertemuan_id' => null,
+            'nama' => 'Tugas Plug B',
+            'deskripsi' => null,
+            'jenis' => 'tugas',
+            'cakupan' => 'individu',
+            'plug' => 'Plug B',
+            'tanggal' => null,
+            'status' => 'aktif',
+            'mode_penilaian' => 'nilai',
+            'parameter' => [
+                ['nama' => 'Nilai', 'bobot' => 100, 'kategoriResmi' => 'tugas'],
+            ],
+        ]);
+
+        Sanctum::actingAs($mahasiswa);
+
+        $data = $this->getJson('/api/client/nilai/sig')->assertOk()->json('data');
+
+        $this->assertCount(2, $data['tugas']);
+
+        $tugas = collect($data['tugas'])->keyBy('nama');
+
+        $this->assertSame(86.0, (float) $tugas['Laporan 1']['total']);
+        $this->assertCount(2, $tugas['Laporan 1']['parameter']);
+        $this->assertSame(80.0, (float) $tugas['Laporan 1']['parameter'][0]['nilai']);
+
+        $this->assertSame('persetujuan', $tugas['Progress Laporan']['mode_penilaian']);
+        $this->assertSame('approved', $tugas['Progress Laporan']['status_persetujuan']);
+        $this->assertSame('Sudah lengkap', $tugas['Progress Laporan']['catatan']);
     }
 
     public function test_client_cannot_view_praktikum_they_are_not_enrolled_in(): void

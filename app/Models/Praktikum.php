@@ -51,6 +51,11 @@ class Praktikum extends Authenticatable
         return $this->hasMany(PraktikumUjian::class);
     }
 
+    public function tugas(): HasMany
+    {
+        return $this->hasMany(PraktikumTugas::class);
+    }
+
     public function ujianTemplates(): HasMany
     {
         return $this->hasMany(PraktikumUjianTemplate::class);

@@ -6,6 +6,8 @@ use App\Models\Mahasiswa;
 use App\Models\Praktikum;
 use App\Models\PraktikumNilai;
 use App\Models\PraktikumPertemuan;
+use App\Models\PraktikumTugas;
+use App\Models\PraktikumTugasNilai;
 use App\Models\PraktikumUjian;
 use App\Models\PraktikumUjianNilai;
 use Illuminate\Support\Collection;
@@ -60,6 +62,7 @@ class NilaiMahasiswaService
             'plug' => $plug,
             'kelompok' => $kelompok,
             'pertemuan' => $this->pertemuan($praktikum, $mahasiswa),
+            'tugas' => $this->tugas($praktikum, $mahasiswa, $plug, $kelompok),
             'ujian' => $this->ujian($praktikum, $mahasiswa, $plug, $kelompok),
         ];
     }
@@ -161,6 +164,85 @@ class NilaiMahasiswaService
         return $jumlahBobot > 0
             ? round($jumlahTerbobot / $jumlahBobot, 2)
             : null;
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    private function tugas(Praktikum $praktikum, Mahasiswa $mahasiswa, string $plug, ?string $kelompok): array
+    {
+        $daftar = $praktikum->tugas()
+            ->with('pertemuan:id,nomor')
+            ->whereIn('status', ['aktif', 'selesai'])
+            ->where(function ($query) use ($plug): void {
+                $query->whereNull('plug')->orWhere('plug', $plug);
+            })
+            ->orderBy('tanggal')
+            ->orderBy('id')
+            ->get();
+
+        $nilaiRows = PraktikumTugasNilai::query()
+            ->whereIn('tugas_id', $daftar->pluck('id'))
+            ->where('mahasiswa_id', $mahasiswa->id)
+            ->get()
+            ->keyBy('tugas_id');
+
+        return $daftar->map(fn (PraktikumTugas $tugas): array => $this->satuTugas(
+            $tugas,
+            $nilaiRows->get($tugas->id),
+        ))->values()->all();
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function satuTugas(PraktikumTugas $tugas, ?PraktikumTugasNilai $row): array
+    {
+        $modeNilai = $tugas->mode_penilaian === 'nilai';
+        $nilaiMentah = is_array($row?->nilai) ? $row->nilai : [];
+        $parameter = [];
+        $totalTerbobot = 0.0;
+        $jumlahBobot = 0.0;
+
+        if ($modeNilai) {
+            foreach ($tugas->parameter ?? [] as $item) {
+                if (! is_array($item) || ! isset($item['nama'])) {
+                    continue;
+                }
+
+                $nama = (string) $item['nama'];
+                $bobotItem = (float) ($item['bobot'] ?? 0);
+                $raw = $nilaiMentah[$nama] ?? null;
+                $angka = is_numeric($raw) ? (float) $raw : null;
+
+                $parameter[] = [
+                    'nama' => $nama,
+                    'bobot' => $bobotItem,
+                    'nilai' => $angka,
+                ];
+
+                if ($angka !== null && $bobotItem > 0) {
+                    $totalTerbobot += max(0.0, min(100.0, $angka)) * $bobotItem;
+                    $jumlahBobot += $bobotItem;
+                }
+            }
+        }
+
+        return [
+            'id' => $tugas->id,
+            'nama' => $tugas->nama,
+            'deskripsi' => $tugas->deskripsi,
+            'jenis' => $tugas->jenis,
+            'cakupan' => $tugas->cakupan,
+            'tanggal' => $tugas->tanggal?->format('Y-m-d'),
+            'status' => $tugas->status,
+            'mode_penilaian' => $tugas->mode_penilaian,
+            'pertemuan_nomor' => $tugas->pertemuan?->nomor,
+            'parameter' => $parameter,
+            'total' => $jumlahBobot > 0 ? round($totalTerbobot / $jumlahBobot, 2) : null,
+            'status_persetujuan' => $modeNilai ? null : $row?->status,
+            'catatan' => $modeNilai ? null : $row?->catatan,
+        ];
     }
 
     /**
@@ -445,6 +527,19 @@ class NilaiMahasiswaService
                 'judul' => 'M'.$pertemuan['nomor'].' · '.$pertemuan['materi'],
                 'tanggal' => $pertemuan['tanggal_mulai'],
                 'nilai' => $pertemuan['total'],
+            ];
+        }
+
+        foreach ($detail['tugas'] as $tugas) {
+            if ($tugas['mode_penilaian'] !== 'nilai' || $tugas['total'] === null) {
+                continue;
+            }
+
+            $items[] = [
+                'tipe' => 'tugas',
+                'judul' => $tugas['nama'],
+                'tanggal' => $tugas['tanggal'],
+                'nilai' => $tugas['total'],
             ];
         }
 

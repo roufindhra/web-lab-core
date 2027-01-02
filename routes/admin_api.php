@@ -22,6 +22,7 @@ use App\Http\Controllers\Admin\PengaturanPenilaianController;
 use App\Http\Controllers\Admin\PertemuanController;
 use App\Http\Controllers\Admin\PraktikumController;
 use App\Http\Controllers\Admin\ProfileController;
+use App\Http\Controllers\Admin\TugasController;
 use App\Http\Controllers\Admin\UjianController;
 use App\Http\Controllers\Admin\UjianTemplateController;
 use Illuminate\Support\Facades\Route;
@@ -72,6 +73,12 @@ Route::middleware(['auth:sanctum', 'role:dosen,asisten'])->group(function (): vo
         Route::get('/praktikum/{praktikum:praktikum_slug}/plugs/{plug}/nilai', [PertemuanController::class, 'nilaiPlug']);
         Route::put('/praktikum/{praktikum:praktikum_slug}/plugs/{plug}/pertemuan/{pertemuan}/nilai', [PertemuanController::class, 'saveNilai'])
             ->middleware('ampu-plug');
+        Route::get('/praktikum/{praktikum:praktikum_slug}/tugas', [TugasController::class, 'index']);
+        Route::post('/praktikum/{praktikum:praktikum_slug}/tugas', [TugasController::class, 'store']);
+        Route::put('/praktikum/{praktikum:praktikum_slug}/tugas/{tugas}', [TugasController::class, 'update']);
+        Route::delete('/praktikum/{praktikum:praktikum_slug}/tugas/{tugas}', [TugasController::class, 'destroy']);
+        Route::get('/praktikum/{praktikum:praktikum_slug}/tugas/{tugas}/nilai', [TugasController::class, 'nilai']);
+        Route::put('/praktikum/{praktikum:praktikum_slug}/tugas/{tugas}/nilai', [TugasController::class, 'simpanNilai']);
         Route::get('/praktikum/{praktikum:praktikum_slug}/ujian', [UjianController::class, 'index']);
         Route::post('/praktikum/{praktikum:praktikum_slug}/ujian', [UjianController::class, 'store']);
         Route::get('/praktikum/{praktikum:praktikum_slug}/ujian/{ujian}', [UjianController::class, 'show']);

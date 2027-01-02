@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
     'pertemuan_id',
     'mahasiswa_id',
     'nilai',
+    'revisi',
 ])]
 class PraktikumNilai extends Model
 {
@@ -19,6 +20,7 @@ class PraktikumNilai extends Model
     {
         return [
             'nilai' => 'array',
+            'revisi' => 'integer',
         ];
     }
 

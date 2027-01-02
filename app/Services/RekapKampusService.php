@@ -7,6 +7,8 @@ use App\Models\Praktikum;
 use App\Models\PraktikumEksporKampus;
 use App\Models\PraktikumNilai;
 use App\Models\PraktikumPertemuan;
+use App\Models\PraktikumTugas;
+use App\Models\PraktikumTugasNilai;
 use App\Models\PraktikumUjian;
 use Illuminate\Support\Collection;
 
@@ -37,7 +39,7 @@ class RekapKampusService
         ['min' => 0, 'huruf' => 'E'],
     ];
 
-    private const TIPE_MAPPING = ['pertemuan', 'ujian'];
+    private const TIPE_MAPPING = ['pertemuan', 'ujian', 'tugas'];
 
     public function __construct(private readonly UjianPenilaianService $penilaian) {}
 
@@ -128,6 +130,35 @@ class RekapKampusService
                 'kategori_saran' => $kategori->count() === 1 ? $kategori->first() : null,
                 'jumlah_item' => count($komponen),
                 'plug' => $ujian->plug,
+            ];
+        }
+
+        $tugasList = $praktikum->tugas()
+            ->where('mode_penilaian', 'nilai')
+            ->orderBy('created_at')
+            ->get();
+
+        foreach ($tugasList as $tugas) {
+            /** @var PraktikumTugas $tugas */
+            $parameter = collect($tugas->parameter ?? [])
+                ->filter(fn (mixed $item): bool => is_array($item))
+                ->values();
+            $kategori = $parameter
+                ->pluck('kategoriResmi')
+                ->filter(fn (mixed $item): bool => in_array($item, self::KATEGORI, true))
+                ->unique()
+                ->values();
+
+            $cards[] = [
+                'key' => 'tugas:'.$tugas->id,
+                'tipe' => 'tugas',
+                'id' => $tugas->id,
+                'kode' => 'T:'.$tugas->id,
+                'label' => $tugas->nama,
+                'bobot' => (float) $parameter->sum(fn (array $item): float => (float) ($item['bobot'] ?? 0)),
+                'kategori_saran' => $kategori->count() === 1 ? $kategori->first() : null,
+                'jumlah_item' => $parameter->count(),
+                'plug' => $tugas->plug,
             ];
         }
 
@@ -307,6 +338,7 @@ class RekapKampusService
         } else {
             $this->kumpulkanSkorUjian($praktikum, $students, $skor);
             $this->kumpulkanSkorPertemuan($praktikum, $students, $skor);
+            $this->kumpulkanSkorTugas($praktikum, $students, $skor);
         }
 
         return $this->susunMahasiswa($students, $skor, $bobot, $hurufMutu);
@@ -384,10 +416,18 @@ class RekapKampusService
 
         $pertemuanList = $praktikum->pertemuan()->get()->keyBy('id');
         $ujianList = $praktikum->ujian()->get()->keyBy('id');
+        $tugasList = $praktikum->tugas()
+            ->where('mode_penilaian', 'nilai')
+            ->get()
+            ->keyBy('id');
         $nilaiPertemuan = PraktikumNilai::query()
             ->whereIn('pertemuan_id', $pertemuanList->keys())
             ->get()
             ->groupBy('mahasiswa_id');
+        $nilaiTugas = PraktikumTugasNilai::query()
+            ->whereIn('tugas_id', $tugasList->keys())
+            ->get()
+            ->groupBy('tugas_id');
         $cacheUjian = [];
 
         foreach ($mapping as $item) {
@@ -420,30 +460,53 @@ class RekapKampusService
                 continue;
             }
 
-            $ujian = $ujianList->get($item['id']);
+            if ($item['tipe'] === 'ujian') {
+                $ujian = $ujianList->get($item['id']);
 
-            if (! $ujian instanceof PraktikumUjian) {
-                continue;
-            }
-
-            if (! isset($cacheUjian[$ujian->id])) {
-                $cacheUjian[$ujian->id] = [
-                    'komponen' => $this->penilaian->normalisasiKomponen($ujian->komponen ?? []),
-                    'logika' => $this->penilaian->normalisasiLogika($ujian->logika ?? []),
-                    'nilai' => $this->penilaian->nilaiMahasiswa($praktikum, $ujian),
-                ];
-            }
-
-            $cache = $cacheUjian[$ujian->id];
-
-            foreach ($students as $student) {
-                $nilaiMentah = $cache['nilai'][$student['id']] ?? null;
-
-                if ($nilaiMentah === null) {
+                if (! $ujian instanceof PraktikumUjian) {
                     continue;
                 }
 
-                $nilai = $this->nilaiUjian($cache['komponen'], $cache['logika'], $nilaiMentah);
+                if (! isset($cacheUjian[$ujian->id])) {
+                    $cacheUjian[$ujian->id] = [
+                        'komponen' => $this->penilaian->normalisasiKomponen($ujian->komponen ?? []),
+                        'logika' => $this->penilaian->normalisasiLogika($ujian->logika ?? []),
+                        'nilai' => $this->penilaian->nilaiMahasiswa($praktikum, $ujian),
+                    ];
+                }
+
+                $cache = $cacheUjian[$ujian->id];
+
+                foreach ($students as $student) {
+                    $nilaiMentah = $cache['nilai'][$student['id']] ?? null;
+
+                    if ($nilaiMentah === null) {
+                        continue;
+                    }
+
+                    $nilai = $this->nilaiUjian($cache['komponen'], $cache['logika'], $nilaiMentah);
+
+                    if ($nilai === null) {
+                        continue;
+                    }
+
+                    $this->tambahSkor($skor, $student['id'], $item['kategori'], $nilai, $bobotCard);
+                }
+
+                continue;
+            }
+
+            $tugas = $tugasList->get($item['id']);
+
+            if (! $tugas instanceof PraktikumTugas) {
+                continue;
+            }
+
+            $barisTugas = $nilaiTugas->get($tugas->id)?->keyBy('mahasiswa_id');
+
+            foreach ($students as $student) {
+                $row = $barisTugas?->get($student['id']);
+                $nilai = $this->nilaiTugas($tugas, $row?->nilai);
 
                 if ($nilai === null) {
                     continue;
@@ -631,6 +694,87 @@ class RekapKampusService
                     $skor[$student['id']][$kategori] ??= ['total' => 0.0, 'bobot' => 0.0];
                     $skor[$student['id']][$kategori]['total'] += $nilai * $bobotSumber;
                     $skor[$student['id']][$kategori]['bobot'] += $bobotSumber;
+                }
+            }
+        }
+    }
+
+    private function nilaiTugas(PraktikumTugas $tugas, mixed $nilaiMentah): ?float
+    {
+        $nilai = is_array($nilaiMentah) ? $nilaiMentah : [];
+        $total = 0.0;
+        $bobot = 0.0;
+
+        foreach ($tugas->parameter ?? [] as $item) {
+            if (! is_array($item) || ! is_numeric($item['bobot'] ?? null)) {
+                continue;
+            }
+
+            $bobotItem = (float) $item['bobot'];
+            $raw = $nilai[(string) ($item['nama'] ?? '')] ?? null;
+
+            if ($bobotItem <= 0 || ! is_numeric($raw)) {
+                continue;
+            }
+
+            $total += max(0.0, min(100.0, (float) $raw)) * $bobotItem;
+            $bobot += $bobotItem;
+        }
+
+        return $bobot > 0 ? $total / $bobot : null;
+    }
+
+    /**
+     * @param  Collection<int, array{id: int, nama: string, nim: int, kelompok: string|null, plug: string}>  $students
+     * @param  array<int, array<string, array{total: float, bobot: float}>>  $skor
+     */
+    private function kumpulkanSkorTugas(Praktikum $praktikum, $students, array &$skor): void
+    {
+        $daftarTugas = $praktikum->tugas()
+            ->where('mode_penilaian', 'nilai')
+            ->get();
+
+        if ($daftarTugas->isEmpty()) {
+            return;
+        }
+
+        $nilaiRows = PraktikumTugasNilai::query()
+            ->whereIn('tugas_id', $daftarTugas->pluck('id'))
+            ->get()
+            ->groupBy('tugas_id');
+
+        foreach ($daftarTugas as $tugas) {
+            /** @var PraktikumTugas $tugas */
+            $parameter = collect($tugas->parameter ?? []);
+            $barisTugas = $nilaiRows->get($tugas->id)?->keyBy('mahasiswa_id');
+
+            foreach ($parameter as $item) {
+                if (! is_array($item) || ! isset($item['nama'])) {
+                    continue;
+                }
+
+                $kategori = $item['kategoriResmi'] ?? null;
+                if (! in_array($kategori, self::KATEGORI, true)) {
+                    continue;
+                }
+
+                $bobotItem = (float) ($item['bobot'] ?? 0);
+                if ($bobotItem <= 0) {
+                    continue;
+                }
+
+                foreach ($students as $student) {
+                    $row = $barisTugas?->get($student['id']);
+                    $raw = is_array($row?->nilai) ? ($row->nilai[$item['nama']] ?? null) : null;
+
+                    if (! is_numeric($raw)) {
+                        continue;
+                    }
+
+                    $nilai = max(0.0, min(100.0, (float) $raw));
+                    $skor[$student['id']][$kategori] ??= ['total' => 0.0, 'bobot' => 0.0];
+                    $skor[$student['id']][$kategori]['total'] += $nilai * $bobotItem;
+                    $skor[$student['id']][$kategori]['bobot'] += $bobotItem;
                 }
             }
         }
